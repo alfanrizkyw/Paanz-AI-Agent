@@ -685,6 +685,53 @@ function blobToBase64(blob) {
   });
 }
 
+/* ---------- rekaman browser → WAV 16 kHz mono (satu-satunya format yang pasti dibaca Gemini) ---------- */
+
+const SEND_RATE = 16000;
+
+function wavFromPcm(mono, sampleRate) {
+  const n = mono.length;
+  const ab = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(ab);
+  const put = (off, str) => { for (let i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i)); };
+  put(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); put(8, 'WAVE');
+  put(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  put(36, 'data'); v.setUint32(40, n * 2, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(-1, Math.min(1, mono[i]));
+    v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    o += 2;
+  }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+
+async function toWav(blob) {
+  const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+  if (String.fromCharCode(head[0], head[1], head[2], head[3]) === 'RIFF') return blob;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!AC || !OC || !blob.arrayBuffer) return null;
+  let ac = null;
+  try {
+    ac = new AC();
+    const decoded = await ac.decodeAudioData(await blob.arrayBuffer());
+    const frames = Math.max(1, Math.round(decoded.length * SEND_RATE / decoded.sampleRate));
+    const off = new OC(1, frames, SEND_RATE);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start(0);
+    const rendered = await off.startRendering();
+    return wavFromPcm(rendered.getChannelData(0), SEND_RATE);
+  } catch (err) {
+    return null;
+  } finally {
+    if (ac) { try { await ac.close(); } catch (_) {} }
+  }
+}
+
 async function finishVoice() {
   stopVoiceVisual();
   const held = voice.duration || (Date.now() - voice.t0);
@@ -702,8 +749,16 @@ async function finishVoice() {
   setStatus('checking', 'memproses suara…');
 
   try {
-    const audio = await blobToBase64(new Blob(chunks, { type: mime }));
-    const { data } = await laptop('/api/stt', { method: 'POST', body: { audio, mime } });
+    const raw = new Blob(chunks, { type: mime });
+    const wav = await toWav(raw);
+    const rec = wav || raw;
+    const audio = await blobToBase64(rec);
+    const { data } = await laptop('/api/stt', {
+      method: 'POST',
+      body: { audio, mime: wav ? 'audio/wav' : mime },
+      timeout: 26000,
+      retry: 0
+    });
     const text = (data.text || '').trim();
     if (!text) {
       $('fieldHint').textContent = 'tidak ada kata yang terbaca — tahan lagi dan bicara lebih dekat ke mikrofon';
@@ -711,15 +766,16 @@ async function finishVoice() {
       return;
     }
     const input = $('input');
-    input.value = input.value.trim() ? input.value.trim() + ' ' + text : text;
+    input.value = text;
     input.selectionStart = input.value.length;
-    $('fieldHint').textContent = 'silakan perbaiki teksnya, lalu tekan Jalankan';
+    $('fieldHint').textContent = 'langsung jalan · salah dengar? ketik ulang lalu tekan Jalankan';
     onType();
+    run(text);
     ping({ quiet: true });
   } catch (err) {
     $('fieldHint').textContent = '';
     if (err.kind === 'auth') notice('Token tidak dikenali laptop. Tempel ulang kode pairing.', 'bad', true);
-    else if (err.kind === 'timeout') notice('Laptop tidak menjawab suara dalam 8 detik. Tahan lagi, atau ketik saja.', 'bad');
+    else if (err.kind === 'timeout') notice('Laptop lama menjawab suara. Coba lagi, atau ketik saja.', 'bad');
     else notice(err.message || 'Suara gagal dikirim. Ketik saja perintahnya.', 'bad');
     ping({ quiet: true });
   }
