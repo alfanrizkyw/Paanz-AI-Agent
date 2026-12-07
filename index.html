@@ -48,10 +48,17 @@
       </div>
     </header>
 
+    <nav class="seg" role="tablist" aria-label="Pilih mode">
+      <button type="button" class="seg-btn is-on" id="tabRemote" role="tab"
+        aria-selected="true" aria-controls="paneRemote">Remote</button>
+      <button type="button" class="seg-btn" id="tabAsk" role="tab"
+        aria-selected="false" aria-controls="paneAsk">Tanya AI</button>
+    </nav>
+
     <main class="grid">
 
-      <!-- ================= KONTROL ================= -->
-      <section class="col col-control" aria-label="Kontrol">
+      <!-- ================= REMOTE ================= -->
+      <section class="col col-control pane" id="paneRemote" role="tabpanel" aria-labelledby="tabRemote">
 
         <div class="notice" id="notice" data-tone="info" hidden>
           <span class="notice-text" id="noticeText"></span>
@@ -84,7 +91,7 @@
               <button type="button" class="go" id="btnRun">
                 <span class="go-label">Jalankan</span>
               </button>
-              <button type="button" class="quiet" id="btnAsk" title="Tanya Paanz tanpa menjalankan aksi">Tanya</button>
+              <button type="button" class="quiet" id="btnAsk" title="Buka tab Tanya AI">Tanya AI</button>
               <span class="field-hint" id="fieldHint"></span>
             </div>
           </div>
@@ -112,11 +119,28 @@
 
           <div class="pad" id="padKeys"></div>
 
-          <div class="pad-row bright-row">
-            <span class="b-ico" aria-hidden="true">☀</span>
+          <div class="pad-row slider-row">
+            <span class="b-ico" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 14 14">
+                <circle cx="7" cy="7" r="2.7" fill="none" stroke="currentColor" stroke-width="1.25"/>
+                <path d="M7 1v1.5M7 11.5V13M1 7h1.5M11.5 7H13M2.8 2.8l1 1M10.2 10.2l1 1M11.2 2.8l-1 1M3.8 10.2l-1 1" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
+              </svg>
+            </span>
             <label class="sr-only" for="brightRange">Kecerahan layar laptop</label>
             <input type="range" id="brightRange" class="b-rng" min="1" max="100" step="1" value="40" />
             <b class="b-val" id="brightVal">—</b>
+          </div>
+
+          <div class="pad-row slider-row">
+            <span class="b-ico" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 14 14">
+                <path d="M2.2 5.2h2L7 2.6v8.8L4.2 8.8h-2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+                <path d="M9.2 4.9a2.9 2.9 0 0 1 0 4.2M10.9 3.2a5.1 5.1 0 0 1 0 7.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <label class="sr-only" for="volRange">Volume laptop</label>
+            <input type="range" id="volRange" class="b-rng" min="0" max="100" step="1" value="0" />
+            <b class="b-val" id="volVal">—</b>
           </div>
 
           <div class="pad-foot">
@@ -144,16 +168,34 @@
           <ul class="history" id="history"></ul>
           <p class="empty" id="historyEmpty">Belum ada perintah dari HP ini.</p>
         </div>
+
+        <div class="card col-log">
+          <div class="card-head">
+            <h2 class="card-title">Jawaban laptop</h2>
+            <button type="button" class="linkish" id="btnClearLog">bersihkan</button>
+          </div>
+          <div class="log" id="log" aria-live="polite"></div>
+          <p class="empty" id="logEmpty">Balasan laptop muncul di sini.</p>
+        </div>
       </section>
 
-      <!-- ================= LOG ================= -->
-      <section class="col col-log card" aria-label="Log jawaban Paanz">
-        <div class="card-head">
-          <h2 class="card-title">Jawaban Paanz</h2>
-          <button type="button" class="linkish" id="btnClearLog">bersihkan</button>
+      <!-- ================= TANYA AI ================= -->
+      <section class="col col-log pane" id="paneAsk" role="tabpanel" aria-labelledby="tabAsk">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Ngobrol dengan Paanz</h2>
+            <button type="button" class="linkish" id="btnClearChat">bersihkan</button>
+          </div>
+          <div class="chat" id="chat" aria-live="polite"></div>
+          <p class="empty" id="chatEmpty">Tanya apa saja — jawaban datang dari laptop, tanpa mic.</p>
+          <div class="chat-row">
+            <label class="sr-only" for="chatInput">Pertanyaan untuk Paanz</label>
+            <textarea id="chatInput" rows="1" spellcheck="false" autocomplete="off"
+              placeholder="contoh: tadi aku buka aplikasi apa saja?"></textarea>
+            <button type="button" class="go" id="btnChatSend">Kirim</button>
+          </div>
+          <p class="tiny" id="chatHint">AI bisa dimatikan di laptop demi hemat kuota; kalau mati, tab ini memberi tahu dan perintah remote tetap jalan penuh.</p>
         </div>
-        <div class="log" id="log" aria-live="polite"></div>
-        <p class="empty" id="logEmpty">Balasan laptop muncul di sini.</p>
       </section>
     </main>
   </div>
