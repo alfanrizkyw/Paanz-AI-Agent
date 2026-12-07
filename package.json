@@ -1,0 +1,16 @@
+{
+  "name": "paanz-agent-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Paanz — kontrol laptop dari HP (statis, tanpa build step)",
+  "scripts": {
+    "dev": "npx --yes serve -l 5173 .",
+    "check": "node --check app.js && node --check api/hub.js"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  },
+  "engines": {
+    "node": "20.x"
+  }
+}
