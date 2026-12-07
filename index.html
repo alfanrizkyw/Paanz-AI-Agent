@@ -99,6 +99,38 @@
 
         <div class="card">
           <div class="card-head">
+            <h2 class="card-title">Kontrol jendela aktif</h2>
+            <span class="tiny">ke app/browser yang lagi di depan</span>
+          </div>
+
+          <div class="pad-row">
+            <label class="sr-only" for="padType">Teks untuk diketik</label>
+            <input type="text" id="padType" spellcheck="false" autocomplete="off"
+              placeholder="ketik teks ke jendela aktif" />
+            <button type="button" class="go" id="padTypeGo">Ketik</button>
+          </div>
+
+          <div class="pad" id="padKeys"></div>
+
+          <div class="pad-foot">
+            <button type="button" class="outline" id="btnWake" title="Kirim paket Wake-on-LAN dari server">Bangunkan laptop</button>
+            <button type="button" class="linkish danger" id="btnCloseAll">Tutup semua aplikasi</button>
+          </div>
+
+          <div class="qbar" id="qbar" hidden>
+            <p class="qtext" id="qtext"></p>
+            <p class="tiny" id="qhub"></p>
+            <div class="qact">
+              <button type="button" class="outline" id="qsend">Kirim sekarang</button>
+              <button type="button" class="linkish" id="qclear">Kosongkan antrean</button>
+            </div>
+          </div>
+
+          <p class="tiny">Laptop mati atau tidur? Perintah tetap tersimpan di sini dan di server, lalu jalan sendiri begitu Paanz hidup lagi.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
             <h2 class="card-title">Pernah dijalankan</h2>
             <button type="button" class="linkish" id="btnClearHistory">kosongkan</button>
           </div>

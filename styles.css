@@ -475,6 +475,71 @@ html[data-theme="light"] #input:focus { border-color: var(--accent); }
 .chip.pick { border-color: var(--ocean-line); background: var(--ocean-bg); color: var(--text); }
 .chip.pick:hover { border-color: var(--ocean); }
 
+/* ---------- pad kontrol jendela aktif ---------- */
+
+.pad-row { display: flex; gap: 8px; margin-bottom: 10px; }
+.pad-row input { flex: 1 1 auto; min-width: 0; }
+
+#padType {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  transition: border-color var(--t2) var(--ease), background var(--t2) var(--ease);
+}
+#padType:focus { outline: none; border-color: var(--go-line); background: var(--panel); }
+#padType::placeholder { color: var(--dim); }
+
+.pad {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 6px;
+}
+.pad-btn {
+  padding: 9px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform var(--t1) var(--spring), border-color var(--t1) var(--ease), background var(--t1) var(--ease);
+}
+.pad-btn:hover { border-color: var(--go-line); background: var(--go-bg); }
+.pad-btn:active { transform: scale(0.93); }
+
+.pad-foot { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+
+#btnWake.is-hint { border-color: var(--accent); color: var(--accent); animation: nudge 1.7s var(--ease) infinite; }
+@keyframes nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+
+/* ---------- antrean saat laptop mati ---------- */
+
+.qbar {
+  margin-top: 12px;
+  padding: 10px 11px;
+  border: 1px dashed var(--accent-soft);
+  border-radius: var(--radius);
+  background: var(--accent-bg);
+  animation: rise var(--t3) var(--spring);
+}
+.qtext { font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.4; }
+.qact { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
+
+.chips.confirm-row { margin-top: 9px; }
+.chip.yes { border-color: var(--go-line); background: var(--go-bg); color: var(--text); }
+html[data-theme="dark"] .chip.yes { color: var(--mint); }
+.chip.yes:hover { border-color: var(--go); }
+
 /* ---------- saran ---------- */
 
 .suggest {
@@ -580,6 +645,7 @@ html[data-theme="dark"] .badge[data-src="local"] { color: var(--mint); }
 .badge[data-src="fuzzy"] { color: var(--accent); border-color: var(--accent-soft); background: var(--accent-bg); }
 .badge[data-src="ask"] { color: var(--accent); border-color: var(--accent-soft); background: var(--accent-bg); }
 .badge[data-src="error"] { color: var(--danger); border-color: rgba(232, 163, 163, 0.4); background: rgba(232, 163, 163, 0.09); }
+.badge[data-src="queue"] { color: var(--accent); border-color: var(--accent-soft); background: var(--accent-bg); }
 
 .matches { margin-top: 8px; }
 

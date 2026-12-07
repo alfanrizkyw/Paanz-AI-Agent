@@ -53,7 +53,8 @@ const K = {
   conn: 'paanz.web.conn.v1',
   hist: 'paanz.web.history.v1',
   theme: 'paanz.web.theme.v1',
-  apps: 'paanz.web.apps.v1'
+  apps: 'paanz.web.apps.v1',
+  queue: 'paanz.web.queue.v1'
 };
 
 const TIMEOUT_MS = 8000;
@@ -61,6 +62,8 @@ const RETRY = 1;
 const PING_EVERY = 15000;
 const APPS_TTL = 6 * 3600 * 1000;
 const HISTORY_MAX = 50;
+const QUEUE_MAX = 40;
+const HUB = '/api/hub';
 
 const CHIPS = [
   ['YouTube', 'buka YouTube'],
@@ -69,8 +72,36 @@ const CHIPS = [
   ['Maps', 'buka Google Maps'],
   ['Spotify', 'buka Spotify'],
   ['Screenshot', 'screenshot layar'],
-  ['Kunci Layar', 'kunci layar'],
+  ['Apa yang terbuka', 'apa yang terbuka'],
   ['Statistik Laptop', 'statistik laptop']
+];
+
+/* tombol-tombol kecil untuk jendela/aplikasi yang sedang aktif di laptop */
+const PAD = [
+  ['Enter', 'tekan enter'],
+  ['Tab', 'tekan tab'],
+  ['Esc', 'tekan esc'],
+  ['Spasi', 'tekan spasi'],
+  ['Hapus', 'tekan backspace'],
+  ['↑', 'tekan up'],
+  ['↓', 'tekan down'],
+  ['←', 'tekan left'],
+  ['→', 'tekan right'],
+  ['Ctrl+T', 'tab baru'],
+  ['Ctrl+W', 'tutup tab'],
+  ['Ctrl+L', 'tekan ctrl+l'],
+  ['Ctrl+F', 'cari di halaman'],
+  ['Alt+Tab', 'ganti aplikasi'],
+  ['Win+D', 'sembunyikan semua'],
+  ['Klik', 'klik'],
+  ['Gulir atas', 'scroll atas 5'],
+  ['Gulir bawah', 'scroll bawah 5'],
+  ['Volume +', 'volume naik 3'],
+  ['Volume −', 'volume turun 3'],
+  ['Perkecil', 'perkecil'],
+  ['Besarkan', 'besarkan'],
+  ['Tutup jendela', 'tutup jendela ini'],
+  ['Tutup aplikasi', 'tutup aplikasi ini']
 ];
 
 const SOURCE_LABEL = {
@@ -78,6 +109,7 @@ const SOURCE_LABEL = {
   ai: 'lewat AI',
   fuzzy: 'mirip',
   ask: 'pilih dulu',
+  queue: 'antre',
   silent: 'tanpa jawaban'
 };
 
@@ -91,7 +123,9 @@ let pingTimer = null;
 let lastGoodAt = 0;
 let offlineNoted = false;
 let pendingId = 0;
-const voice = { active: false, wantStop: false, mr: null, stream: null, ctx: null, analyser: null, raf: 0, chunks: [], t0: 0 };
+let offlineQueue = store.get(K.queue, []);   // [{text, at, hub}]
+let queueBusy = false;
+const voice = { active: false, wantStop: false, mr: null, sr: null, srErr: null, stream: null, ctx: null, analyser: null, raf: 0, chunks: [], t0: 0 };
 
 /* ---------- notice ---------- */
 
@@ -151,6 +185,7 @@ async function ping({ quiet = false } = {}) {
     }
     conn = { ...conn, lastMs: ms, version: data && data.version, hostname: data && data.hostname };
     if (wasDown) fetchState();
+    if (wasDown && offlineQueue.length) setTimeout(queueFlush, 400);
     return true;
   } catch (err) {
     const e = normalizeError(err);
@@ -159,10 +194,11 @@ async function ping({ quiet = false } = {}) {
       if (!quiet) notice('Token tidak dikenali laptop. Tempel ulang kode pairing di Pengaturan.', 'bad', true);
     } else {
       setStatus('off', 'laptop tidak terlihat');
-      if (!offlineNoted && !quiet) {
+      if (!offlineNoted) {
         offlineNoted = true;
-        notice('Laptop tidak terlihat. Pastikan laptop menyala dan Paanz terbuka.', 'bad');
+        if (!quiet) notice('Laptop tidak terlihat. Pastikan laptop menyala dan Paanz terbuka.', 'bad');
       }
+      if (offlineQueue.length) renderQueue();
     }
     return false;
   }
@@ -276,7 +312,7 @@ function addPending(text, kind) {
   return row;
 }
 
-function renderEntry(row, { q, said, source, action, target, ms, matches, kind, meta }) {
+function renderEntry(row, { q, said, source, action, target, ms, matches, kind, meta, confirm }) {
   row.innerHTML = '';
   row.dataset.kind = kind || 'cmd';
 
@@ -297,6 +333,25 @@ function renderEntry(row, { q, said, source, action, target, ms, matches, kind, 
   }
   if (meta) row.append(el('div', 'entry-meta', meta));
 
+  if (confirm) {
+    const wrap = el('div', 'chips confirm-row');
+    const yes = el('button', 'chip yes', 'Ya, jalankan');
+    yes.type = 'button';
+    yes.title = confirm;
+    const no = el('button', 'chip', 'Batal');
+    no.type = 'button';
+    yes.addEventListener('click', () => {
+      wrap.querySelectorAll('.chip').forEach((x) => { x.disabled = true; });
+      run(q, null, true);
+    });
+    no.addEventListener('click', () => {
+      wrap.querySelectorAll('.chip').forEach((x) => { x.disabled = true; });
+      renderEntry(row, { q, said: 'Dibatalkan.', source: 'local', kind: 'cmd' });
+    });
+    wrap.append(yes, no);
+    row.append(wrap);
+  }
+
   if (matches && matches.length) {
     const wrap = el('div', 'chips matches');
     matches.slice(0, 3).forEach((m) => {
@@ -316,11 +371,30 @@ function renderEntry(row, { q, said, source, action, target, ms, matches, kind, 
   return row;
 }
 
+/* ---------- pusat alamat (Vercel): antrean & bangunkan laptop ---------- */
+
+async function hubPost(body, ms = 8000) {
+  const res = await fetchWithTimeout(HUB, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store'
+  }, ms);
+  const data = await safeJson(res);
+  if (!res.ok || !data) throw new PaanzError('http', 'Pusat alamat membalas ' + res.status + '.', res.status, data);
+  return data;
+}
+
+async function hubGet(device, ms = 8000) {
+  const res = await fetchWithTimeout(HUB + '?device=' + encodeURIComponent(device), { cache: 'no-store' }, ms);
+  return await safeJson(res);
+}
+
 /* ---------- jalankan perintah ---------- */
 
 let busyRun = false;
 
-async function run(text, pick) {
+async function run(text, pick, confirmed) {
   const t = (text || '').trim();
   if (!t || busyRun) return;
 
@@ -336,37 +410,167 @@ async function run(text, pick) {
   $('fieldHint').textContent = pick ? 'memilih ' + pick + '…' : 'mengirim ke laptop…';
 
   try {
-    const { data, ms } = await laptop('/api/cmd', { method: 'POST', body: pick ? { text: t, pick } : { text: t } });
-    renderEntry(row, {
-      q: t,
-      said: data.said || (data.ok === false ? data.error : '') || 'Perintah diterima.',
-      source: data.source || (data.ok ? 'local' : 'error'),
-      action: data.action,
-      target: data.target,
-      ms,
-      matches: data.action === 'ask' ? data.matches : null,
-      kind: data.action === 'ask' ? 'ask' : 'cmd'
-    });
+    await sendCmd(t, pick, row, confirmed);
     if (!pick) pushHistory(t);
     $('input').value = '';
     $('fieldHint').textContent = '';
     hideSuggest();
     lastGoodAt = Date.now();
   } catch (err) {
-    renderEntry(row, { q: t, said: err.message, source: 'error', kind: 'error' });
-    $('fieldHint').textContent = '';
-    if (err.kind === 'auth') {
+    if (err.offline) {
+      queueAdd(t);
+      renderEntry(row, {
+        q: t,
+        said: 'Laptop tidak menjawab — perintah disimpan di antrean (' + offlineQueue.length + ') dan jalan begitu laptop hidup.',
+        source: 'queue', kind: 'queue'
+      });
+      $('input').value = '';
+      $('fieldHint').textContent = '';
+      setStatus('off', 'laptop tidak terlihat');
+      wakeHint();
+    } else if (err.kind === 'auth') {
+      renderEntry(row, { q: t, said: err.message, source: 'error', kind: 'error' });
       setStatus('off', 'token salah');
       notice('Token tidak dikenali laptop. Tempel ulang kode pairing.', 'bad', true);
-    } else if (err.kind === 'net' || err.kind === 'timeout') {
-      setStatus('off', 'laptop tidak terlihat');
+    } else {
+      renderEntry(row, { q: t, said: err.message, source: 'error', kind: 'error' });
     }
+    $('fieldHint').textContent = '';
   } finally {
     busyRun = false;
     btn.disabled = false;
     btn.classList.remove('is-busy');
     const sp = btn.querySelector('.spin');
     if (sp) sp.remove();
+  }
+}
+
+/** Kirim satu perintah ke laptop; kegagalan jaringan ditandai err.offline supaya bisa diantrikan. */
+async function sendCmd(t, pick, row, confirmed) {
+  try {
+    const body = { text: t };
+    if (pick) body.pick = pick;
+    if (confirmed) body.confirmed = true;
+    const out = await laptop('/api/cmd', { method: 'POST', body });
+    const data = out.data;
+    renderEntry(row, {
+      q: t,
+      said: data.said || (data.ok === false ? data.error : '') || 'Perintah diterima.',
+      source: data.source || (data.ok ? 'local' : 'error'),
+      action: data.action,
+      target: data.target,
+      ms: out.ms,
+      confirm: data.confirm,
+      matches: data.action === 'ask' ? data.matches : null,
+      kind: data.action === 'ask' ? 'ask' : 'cmd'
+    });
+    return out;
+  } catch (err) {
+    const e = normalizeError(err);
+    if (e.kind === 'net' || e.kind === 'timeout' || e.kind === 'offline') e.offline = true;
+    if (e.offline && row) renderEntry(row, { q: t, said: 'Laptop tidak menjawab.', source: 'error', kind: 'error' });
+    throw e;
+  }
+}
+
+/* ---------- antrean perintah saat laptop mati ---------- */
+
+function queueAdd(text) {
+  offlineQueue = offlineQueue.filter((i) => i && i.text !== text);
+  offlineQueue.push({ text, at: Date.now(), hub: false });
+  if (offlineQueue.length > QUEUE_MAX) offlineQueue = offlineQueue.slice(-QUEUE_MAX);
+  store.set(K.queue, offlineQueue);
+  renderQueue();
+  // simpan juga di hub: laptop mengambil sendiri begitu hidup, walau tab HP ditutup
+  if (conn && conn.device && conn.token) {
+    hubPost({ action: 'queue', device: conn.device, token: conn.token, text }).then((d) => {
+      const it = offlineQueue.find((i) => i.text === text);
+      if (it && d && d.ok) { it.hub = true; store.set(K.queue, offlineQueue); renderQueue(); }
+    }).catch(() => { /* tetap aman: dikirim dari HP saat laptop sudah hidup */ });
+  }
+}
+
+function queueClear() {
+  offlineQueue = [];
+  store.del(K.queue);
+  renderQueue();
+}
+
+function renderQueue() {
+  const box = $('qbar');
+  if (!box) return;
+  const n = offlineQueue.length;
+  box.hidden = !n;
+  if (!n) return;
+  const list = offlineQueue.slice(-3).map((i) => i.text).join(' · ');
+  const rest = n > 3 ? ' +' + (n - 3) + ' lagi' : '';
+  $('qtext').textContent = n + ' perintah menunggu laptop hidup: ' + list + rest;
+  $('qhub').textContent = offlineQueue.every((i) => i.hub)
+    ? 'Tersimpan di server — laptop mengambilnya sendiri saat menyala, walau HP ditutup.'
+    : 'Tersimpan di HP ini — biarkan tab tetap terbuka sampai laptop hidup.';
+}
+
+/** Kirim antrean yang hanya tersimpan di HP (yang di server sudah diambil laptop sendiri). */
+async function queueFlush() {
+  if (queueBusy || busyRun) return;
+  const mine = offlineQueue.filter((i) => i && !i.hub);
+  if (!mine.length || !conn || !conn.url) return;
+  queueBusy = true;
+  try {
+    for (const it of mine) {
+      const row = addPending(it.text);
+      try {
+        await sendCmd(it.text, null, row);
+        offlineQueue = offlineQueue.filter((x) => x !== it);
+        store.set(K.queue, offlineQueue);
+        renderQueue();
+        pushHistory(it.text);
+      } catch (_) {
+        break;
+      }
+    }
+  } finally {
+    queueBusy = false;
+  }
+}
+
+function wakeHint() {
+  const b = $('btnWake');
+  if (b) b.classList.add('is-hint');
+}
+
+/* ---------- Wake-on-LAN lewat server ---------- */
+
+async function doWake() {
+  if (!conn || !conn.device || !conn.token) {
+    notice('Kode perangkat belum ada. Tempel kode pairing sekali di Pengaturan.', 'bad', true);
+    openSheet();
+    return;
+  }
+  const btn = $('btnWake');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  btn.textContent = 'Mengirim paket…';
+  try {
+    const d = await hubPost({ action: 'wake', device: conn.device, token: conn.token }, 12000);
+    if (d.ok) {
+      notice('Paket bangun dikirim ke ' + d.mac + '. Tunggu ~10 detik, lalu tekan "Cari laptop".', 'good', true);
+      const t = setTimeout(() => doFind(), 12000);
+      setTimeout(() => clearTimeout(t), 40000);
+    } else if (d.error === 'mac_belum_diketahui') {
+      notice('MAC laptop belum terdaftar di server. Buka Paanz di laptop sekali saat menyala, supaya nanti bisa dibangunkan.', 'bad', true);
+    } else {
+      notice('Paket berangkat tapi server tidak yakin tembus: ' + (d.note || 'router perlu meneruskan UDP port 9 ke laptop'), 'bad', true);
+    }
+    const b = $('btnWake');
+    if (b) b.classList.remove('is-hint');
+  } catch (err) {
+    notice((err && err.message) || 'Server antrean tidak bisa dihubungi.', 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+    btn.textContent = label;
   }
 }
 
@@ -534,7 +738,91 @@ function setVoiceMode(mode) {
   b.classList.toggle('is-rec', mode === 'rec');
 }
 
+function srClass() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
 async function startVoice() {
+  if (voice.active) return;
+  if (!requireConn()) return;
+  voice.wantStop = false;
+  voice.srErr = null;
+  const SR = srClass();
+  if (SR) { srStart(SR); return; }
+  await mrStart();
+}
+
+/* Pengenalan suara bawaan browser: tanpa kuota AI, balasan lebih cepat. */
+function srStart(SR) {
+  let r;
+  try { r = new SR(); } catch (_) { mrStart(); return; }
+
+  voice.active = true;
+  voice.sr = r;
+  setVoiceMode('rec');
+  $('voiceBtn').classList.add('is-held');
+  $('fieldHint').textContent = 'mendengar…';
+  voice.t0 = Date.now();
+  startWave();
+
+  let finalText = '';
+  let heard = '';
+
+  r.lang = 'id-ID';
+  r.interimResults = true;
+  r.continuous = false;
+  r.maxAlternatives = 1;
+  r.onresult = (e) => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const res = e.results[i];
+      const s = String((res[0] && res[0].transcript) || '').trim();
+      if (!s) continue;
+      if (res.isFinal) finalText = (finalText ? finalText + ' ' : '') + s;
+      else heard = s;
+    }
+    $('fieldHint').textContent = 'dengar: ' + (finalText || heard || '…');
+  };
+  r.onerror = (e) => { voice.srErr = String((e && e.error) || 'error'); };
+  r.onend = () => {
+    const err = voice.srErr;
+    voice.srErr = null;
+    voice.sr = null;
+    voice.active = false;
+    stopVoiceVisual();
+    cleanupStream();
+    const held = Date.now() - voice.t0;
+    const text = (finalText || heard || '').trim();
+    if (text) {
+      const input = $('input');
+      input.value = text;
+      input.selectionStart = input.value.length;
+      $('fieldHint').textContent = 'langsung jalan · salah dengar? ketik ulang lalu tekan Jalankan';
+      onType();
+      run(text);
+      ping({ quiet: true });
+      return;
+    }
+    if (err === 'not-allowed' || err === 'service-not-allowed') {
+      $('fieldHint').textContent = 'mikrofon ditolak browser — ketik saja perintahnya';
+      return;
+    }
+    if (err === 'no-speech' || held < 450) $('fieldHint').textContent = 'kedengarannya terlalu singkat — tahan lagi sambil bicara';
+    else $('fieldHint').textContent = 'tidak ada kata terbaca — coba lagi atau ketik';
+  };
+
+  try {
+    r.start();
+  } catch (_) {
+    voice.active = false;
+    voice.sr = null;
+    stopVoiceVisual();
+    notice('Pengenalan suara browser lagi sibuk — pakai rekaman biasa.', 'info');
+    mrStart();
+  }
+}
+
+/* Cadangan: rekam lalu minta laptop mengubah suara jadi teks. */
+async function mrStart() {
   if (voice.active) return;
   if (!requireConn()) return;
 
@@ -652,6 +940,7 @@ function stopVoiceVisual() {
 
 function stopVoice() {
   if (!voice.active) return;
+  if (voice.sr) { try { voice.sr.stop(); } catch (_) { /* sudah selesai */ } return; }
   if (!voice.mr || voice.mr.state === 'inactive') {
     voice.active = false;
     stopVoiceVisual();
@@ -892,6 +1181,7 @@ async function doPair() {
     notice('Tersambung ke ' + (parsed.device || 'laptop') + '. Tahan tombol hijau untuk bicara.', 'good');
     loadApps(true);
     startPingLoop();
+    if (offlineQueue.length) queueFlush();
     if (done.state && done.state.stt === false) {
       notice('Laptop bilang suara belum aktif. Tahan tetap bisa dicoba, atau pakai kolom ketik.', 'info');
     }
@@ -928,9 +1218,8 @@ async function doFind() {
   btn.textContent = 'Mencari…';
 
   try {
-    const res = await fetch('/api/hub?device=' + encodeURIComponent(device), { cache: 'no-store' });
-    const data = await safeJson(res);
-    if (!res.ok || !data || !data.url) {
+    const data = await hubGet(device);
+    if (!data || !data.url) {
       notice('Laptop belum terdaftar dengan kode itu. Buka Paanz di laptop, lalu coba lagi.', 'bad', true);
     } else {
       saveConn({ ...conn, url: String(data.url).replace(/\/+$/, ''), device });
@@ -940,6 +1229,7 @@ async function doFind() {
         notice('Ketemu: ' + conn.url + '. Langsung bisa dipakai.', 'good');
         loadApps(true);
         startPingLoop();
+        if (offlineQueue.length) queueFlush();
         setTimeout(closeSheet, 700);
       } else if (done.why === 'auth') {
         const e = $('pairErr');
@@ -982,6 +1272,7 @@ function wireVoiceButton() {
   };
   const up = () => {
     if (!voice.active) return;
+    if (voice.sr) { stopVoice(); return; }
     if (!voice.mr) { voice.wantStop = true; return; }   // rekaman belum siap
     stopVoice();
   };
@@ -1002,6 +1293,34 @@ function wireChips() {
     c.addEventListener('click', () => run(cmd));
     box.append(c);
   });
+}
+
+function wirePad() {
+  const box = $('padKeys');
+  if (!box) return;
+  PAD.forEach(([label, cmd]) => {
+    const c = el('button', 'pad-btn', label);
+    c.type = 'button';
+    c.title = cmd;
+    c.addEventListener('click', () => run(cmd));
+    box.append(c);
+  });
+
+  const typeGo = () => {
+    const v = ($('padType').value || '').trim();
+    if (!v) { notice('Isi dulu teks yang mau diketik.', 'info'); return; }
+    run('ketik ' + v);
+    $('padType').value = '';
+  };
+  $('padTypeGo').addEventListener('click', typeGo);
+  $('padType').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typeGo(); } });
+
+  const wake = $('btnWake');
+  if (wake) wake.addEventListener('click', () => doWake());
+  const qSend = $('qsend');
+  if (qSend) qSend.addEventListener('click', () => { setStatus('checking', 'mengirim antrean…'); queueFlush(); });
+  const qClear = $('qclear');
+  if (qClear) qClear.addEventListener('click', queueClear);
 }
 
 function wireSheet() {
@@ -1044,9 +1363,13 @@ function wireTheme() {
 function init() {
   wireTheme();
   wireChips();
+  wirePad();
   wireSheet();
   wireVoiceButton();
   renderHistory();
+  renderQueue();
+
+  $('btnCloseAll').addEventListener('click', () => run('tutup semua'));
 
   $('noticeX').addEventListener('click', () => { $('notice').hidden = true; });
   $('btnRun').addEventListener('click', () => run($('input').value));
@@ -1072,7 +1395,7 @@ function init() {
 
   if (conn && conn.url) {
     ping({ quiet: true }).then((up) => {
-      if (up) { fetchState(); loadApps(true); }
+      if (up) { fetchState(); loadApps(true); if (offlineQueue.length) queueFlush(); }
       else renderConnInfo();
     });
     startPingLoop();
@@ -1085,7 +1408,13 @@ function init() {
     if (document.hidden && voice.active) stopVoice();
   });
 
-  window.addEventListener('pagehide', () => { if (voice.active) { try { voice.mr && voice.mr.stop(); } catch (_) {} cleanupStream(); } });
+  window.addEventListener('pagehide', () => {
+    if (voice.active) {
+      try { voice.mr && voice.mr.stop(); } catch (_) {}
+      try { voice.sr && voice.sr.abort(); } catch (_) {}
+      cleanupStream();
+    }
+  });
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

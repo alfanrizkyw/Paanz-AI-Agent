@@ -7,10 +7,10 @@ menjalankan perintah dari HP: tahan tombol hijau untuk bicara, atau ketik.
 
 | file | isi |
 | --- | --- |
-| `index.html` | struktur halaman: kontrol + log + sheet koneksi |
+| `index.html` | struktur halaman: kontrol + pad jendela + log + sheet koneksi |
 | `styles.css` | token warna Paanz (diambil dari `QdouMini/renderer/style.css`), responsif 360→1440px |
-| `app.js` | logika: suara (MediaRecorder), perintah, saran aplikasi, riwayat, status koneksi |
-| `api/hub.js` | Vercel Serverless Function: penyimpan alamat tunnel laptop berdasarkan kode perangkat |
+| `app.js` | logika: suara (SpeechRecognition browser, cadangan rekaman → laptop), perintah, antrean offline, pad kontrol jendela, Wake-on-LAN, saran aplikasi, riwayat, status |
+| `api/hub.js` | Vercel Serverless Function: alamat tunnel per perangkat, antrean perintah, pengirim paket Wake-on-LAN |
 | `vercel.json` | `cleanUrls` + `Cache-Control: no-store` supaya perubahan langsung kelihatan |
 
 ## Deploy ke Vercel
@@ -35,14 +35,42 @@ npx --yes serve -l 5173 .                        # API hub tidak ikut jalan di s
 
 ## Cara pakai
 
-- **Tekan dan tahan** tombol hijau "TEKAN UNTUK BICARA", bicara, lepas.
-- Hasil transkrip masuk ke kolom teks dan **bisa diedit dulu** — belum ada apa-apa yang jalan.
+- **Tekan dan tahan** tombol hijau "TEKAN UNTUK BICARA", bicara, lepas. Tidak ada kata buka.
+- Browser mengenal suaranya sendiri (SpeechRecognition) → transkrip masuk ke kolom teks **dan langsung dijalankan**.
+  Kalau kata yang terbaca salah, tinggal ketik ulang lalu tekan **Jalankan**.
+- Browser tanpa SpeechRecognition (atau mikrofon ditolak untuk itu) → rekaman dikirim ke laptop untuk ditranskrip,
+  lalu tetap dijalankan.
 - Tekan **Jalankan** untuk menyuruh laptop. **Enter** di kolom teks = Jalankan, **Shift+Enter** = baris baru.
 - **Tanya** = minta jawaban bebas Paanz (`/api/chat`), tidak menjalankan aksi apa pun.
 - Kalau laptop balas "pilih dulu", muncul chip kandidat — tap satu untuk menjalankan.
 - Chip "Sering dipakai" hanya mengirim teks biasa (mis. `buka YouTube`), jadi aksinya diatur laptop.
 - Baris "Pernah dijalankan" bisa ditap untuk menjalankan ulang.
 - Mikrofon ditolak browser? Tidak apa-apa: tinggal ketik, pesannya tenang.
+
+## Saat laptop mati, tidur, atau shutdown
+
+Yang tidak bisa dilangkahi: laptop yang mati tidak bisa menerima perintah apa pun. Jadi web pakai dua jalur:
+
+1. **Antre.** Kalau `POST /api/cmd` gagal karena jaringan/timeout, perintah masuk antrean —
+   di `localStorage` HP **dan** di server (`POST /api/hub {action:"queue",device,token,text}`,
+   tahan 24 jam, maksimal 40 per perangkat). Begitu laptop hidup dan Paanz terbuka, jembatan laptop
+   mengambil sendiri (`{action:"take"}`) lalu menjalankan, walau tab HP sudah ditutup.
+   Kalau item belum sampai ke server (mis. HP offline), HP yang mengirimnya begitu laptop terdeteksi hidup.
+2. **Bangunkan.** Tombol **Bangunkan laptop** memanggil `POST /api/hub {action:"wake",device,token}`;
+   function Vercel mengirim *magic packet* UDP ke MAC yang dilaporkan laptop (`macs` saat register),
+   ke IP publik peminta, alamat broadcast LAN, dan IP LAN-nya.
+
+Syarat supaya wake benar-benar bekerja:
+
+- **Di laptop:** Wake-on-LAN aktif di driver jaringan (Power Management → "Allow this device to
+  wake the computer") dan biasanya juga di BIOS. Sleep/hibernate lebih mudah dibangunkan daripada shutdown penuh.
+- **Di router:** UDP port 9 (atau port yang dipilih) diteruskan ke IP LAN laptop, atau pakai fitur
+  "Directed Broadcast". Tanpa ini paket dari internet berhenti di router — dari HP yang satu Wi-Fi tetap bisa.
+- Laptop harus pernah online lewat hub supaya MAC + IP LAN-nya tersimpan; kalau belum, hub membalas
+  `mac_belum_diketahui`.
+
+`token` di aksi queue/take/wake adalah token pairing yang sama yang sudah dipakai HP. Hub menyimpan
+`sha256(token)` (bukan token aslinya) dan hanya menuliskannya lewat register yang lolos `PAANZ_HUB_SECRET`.
 
 ## Yang harus disiapkan di sisi laptop
 
@@ -61,10 +89,18 @@ npx --yes serve -l 5173 .                        # API hub tidak ikut jalan di s
    ```
    POST https://<project>.vercel.app/api/hub
    content-type: application/json
-   { "device": "PAANZ-UTAMA", "secret": "<PAANZ_HUB_SECRET>", "url": "https://abc.ngrok-free.dev" }
+   {
+     "device": "PAANZ-UTAMA",
+     "secret": "<PAANZ_HUB_SECRET>",
+     "url": "https://abc.ngrok-free.dev",
+     "token": "<token pairing yang sama>",
+     "macs": [{ "ip": "192.168.1.8", "mac": "f4:7b:09:aa:bb:cc" }]
+   }
    ```
-   Balasan: `200 {ok:true, store:"blob"|"memory"}`. `401` berarti secret salah, `400` berarti device/url tidak sah.
+   Balasan: `200 {ok:true, macs:1, store:"blob"|"memory"}`. `401` berarti secret salah, `400` berarti device/url tidak sah.
    `device` di-normalisasi ke huruf besar dan dibatasi `[A-Z0-9_.:/-]{1,64}`; `url` harus `http(s)`.
+   `macs` hanya menerima MAC format `xx:xx:xx:xx:xx:xx` + IPv4, `token` hanya disimpan sebagai SHA-256.
+   Jembatan laptop juga ikut mengambil antrean (`{action:"take"}`) pada tick yang sama.
 4. **Kode pairing** yang disalin user dari Paanz formatnya persis:
    `https://abc.ngrok-free.dev|<token>|PAANZ-UTAMA` (dipisah `|`, tanpa spasi).
 5. **Batas waktu.** Web memakai timeout **8000 ms** dan mengulang 1 kali hanya untuk kegagalan
@@ -81,12 +117,18 @@ npx --yes serve -l 5173 .                        # API hub tidak ikut jalan di s
 | endpoint | dipakai untuk | catatan |
 | --- | --- | --- |
 | `GET /api/ping` | dot status + latency, tiap 15 detik | tanpa token |
-| `GET /api/state` | cek token + tahu `stt`/jumlah aplikasi | dipanggil setelah ping, lalu tiap ~60 detik |
+| `GET /api/state` | cek token + tahu `stt`/`ai`/jumlah aplikasi/`macs` | dipanggil setelah ping, lalu tiap ~60 detik |
 | `GET /api/apps` | saran live saat mengetik | disimpan di localStorage 6 jam |
-| `POST /api/cmd` | jalankan perintah `{text}` / `{text,pick}` | `action:"ask"` → `matches` jadi chip |
-| `POST /api/stt` | transkripsi suara `{audio,mime}` | bukan Web Speech API |
-| `POST /api/chat` | tombol **Tanya** `{text}` | jawaban bebas |
+| `POST /api/cmd` | jalankan perintah `{text}` / `{text,pick}` / `{text,confirmed:true}` | `action:"ask"` → `matches` jadi chip; `confirm` → tombol "Ya, jalankan" |
+| `POST /api/stt` | cadangan: transkripsi rekaman `{audio,mime}` | dilewati kalau browser punya SpeechRecognition |
+| `POST /api/chat` | tombol **Tanya** `{text}` | jawaban bebas; balas "AI mati" kalau `agentAi` off |
 | `GET /api/hub?device=` | tombol **Cari laptop** | same-origin, tidak perlu CORS |
+| `POST /api/hub` | `queue` / `peek` / `take` / `wake` | butuh `device` + `token` pairing |
+
+Perintah yang bekerja ke jendela aktif (semuanya dieksekusi lokal di laptop, tanpa AI):
+`ketik …`, `tekan enter|tab|esc|ctrl+t|…`, `klik [kanan] [x y] [2x]`, `scroll atas|bawah N`,
+`volume naik|turun N`, `pindah ke X`, `perkecil`, `besarkan`, `tutup tab`, `tutup jendela ini`,
+`tutup X`, `apa yang terbuka`, `tutup semua` (konfirmasi dulu).
 
 ## Catatan jujur
 
