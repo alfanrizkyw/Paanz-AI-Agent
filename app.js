@@ -98,6 +98,10 @@ const PAD = [
   ['Gulir bawah', 'scroll bawah 5'],
   ['Volume +', 'volume naik 3'],
   ['Volume −', 'volume turun 3'],
+  ['Cerahkan', 'kecerahan naik 20'],
+  ['Redupkan', 'kecerahan turun 20'],
+  ['Layar penuh', 'kecerahan maksimal'],
+  ['Layar redup', 'kecerahan minimal'],
   ['Perkecil', 'perkecil'],
   ['Besarkan', 'besarkan'],
   ['Tutup jendela', 'tutup jendela ini'],
@@ -464,6 +468,7 @@ async function sendCmd(t, pick, row, confirmed) {
       matches: data.action === 'ask' ? data.matches : null,
       kind: data.action === 'ask' ? 'ask' : 'cmd'
     });
+    if (data.action === 'brightness' && typeof data.level === 'number') syncBright(data.level, true);
     return out;
   } catch (err) {
     const e = normalizeError(err);
@@ -555,7 +560,7 @@ async function doWake() {
   try {
     const d = await hubPost({ action: 'wake', device: conn.device, token: conn.token }, 12000);
     if (d.ok) {
-      notice('Paket bangun dikirim ke ' + d.mac + '. Tunggu ~10 detik, lalu tekan "Cari laptop".', 'good', true);
+      notice('Paket bangun dikirim ke ' + d.mac + '. Laptop harus dicolok listrik; hidup penuh bisa 30–60 detik. Tekan "Cari laptop" sebentar lagi.', 'good', true);
       const t = setTimeout(() => doFind(), 12000);
       setTimeout(() => clearTimeout(t), 40000);
     } else if (d.error === 'mac_belum_diketahui') {
@@ -1080,6 +1085,7 @@ async function fetchState() {
   try {
     const { data } = await laptop('/api/state', { retry: 0 });
     laptopState = data;
+    syncBright(data && data.brightness);
     lastGoodAt = Date.now();
     renderConnInfo();
     if (apps.length === 0) loadApps();
@@ -1295,6 +1301,24 @@ function wireChips() {
   });
 }
 
+let brightSent = -1;
+let brightTouch = 0;
+
+function syncBright(level, force) {
+  const rng = $('brightRange');
+  if (!rng) return;
+  const v = Number(level);
+  if (!(v >= 1 && v <= 100)) {
+    $('brightVal').textContent = '—';
+    brightSent = -1;
+    return;
+  }
+  if (!force && Date.now() - brightTouch < 4000) return;
+  rng.value = String(v);
+  $('brightVal').textContent = v + '%';
+  brightSent = v;
+}
+
 function wirePad() {
   const box = $('padKeys');
   if (!box) return;
@@ -1315,8 +1339,25 @@ function wirePad() {
   $('padTypeGo').addEventListener('click', typeGo);
   $('padType').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typeGo(); } });
 
+  const rng = $('brightRange');
+  if (rng) {
+    rng.addEventListener('input', () => {
+      $('brightVal').textContent = rng.value + '%';
+      brightTouch = Date.now();
+    });
+    const push = () => {
+      const v = Number(rng.value);
+      if (v === brightSent) return;
+      brightSent = v;
+      run('kecerahan ' + v);
+    };
+    rng.addEventListener('change', push);
+    rng.addEventListener('pointerup', push);
+  }
+
   const wake = $('btnWake');
   if (wake) wake.addEventListener('click', () => doWake());
+
   const qSend = $('qsend');
   if (qSend) qSend.addEventListener('click', () => { setStatus('checking', 'mengirim antrean…'); queueFlush(); });
   const qClear = $('qclear');

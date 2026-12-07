@@ -11,20 +11,24 @@ menjalankan perintah dari HP: tahan tombol hijau untuk bicara, atau ketik.
 | `styles.css` | token warna Paanz (diambil dari `QdouMini/renderer/style.css`), responsif 360→1440px |
 | `app.js` | logika: suara (SpeechRecognition browser, cadangan rekaman → laptop), perintah, antrean offline, pad kontrol jendela, Wake-on-LAN, saran aplikasi, riwayat, status |
 | `api/hub.js` | Vercel Serverless Function: alamat tunnel per perangkat, antrean perintah, pengirim paket Wake-on-LAN |
-| `vercel.json` | `cleanUrls` + `Cache-Control: no-store` supaya perubahan langsung kelihatan |
+| `vercel.json` | `framework: null` + `outputDirectory: "."` (situs statis murni), `cleanUrls`, `Cache-Control: no-store`, fungsi `api/hub.js` |
 
 ## Deploy ke Vercel
 
-1. Push folder ini ke repo GitHub, lalu **Import Project** di vercel.com.
-   Vercel akan mendeteksi sebagai proyek tanpa framework (statis). Kalau ditanya, pilih **Other**.
-2. Tambahkan Environment Variable:
+Project `paanz-ai-agent` (scope `alfanrizky200807-8317s-projects`) sudah terhubung ke repo, jadi setiap push ke
+`main` memicu deployment. `vercel.json` mengunci `framework: null`, `buildCommand`, dan `outputDirectory: "."`
+supaya build tidak bergantung pada preset di dashboard (preset framework yang salah adalah penyebab umum
+deployment gagal pada situs statis). Domain produksi dilihat di **Settings → Domains**.
+Langkah yang masih manual (tidak bisa dikerjakan dari kode):
+
+1. Environment Variable di **Settings → Environment Variables**:
    - `PAANZ_HUB_SECRET` — **wajib**. Secret yang juga dipakai laptop saat POST ke hub.
    - `BLOB_READ_WRITE_TOKEN` — **opsional**. Aktifkan Vercel Storage (Blob) dulu di dashboard.
      Tanpa token ini, hub menyimpan alamat di memori instance function (`x-hub-store: memory`):
      halaman tetap jalan, tapi alamat laptop bisa "hilang" saat function dingin, jadi user perlu
      tekan **Cari laptop** lagi. Untuk pemakaian harian, nyalakan Storage.
-3. Deploy. Buka `https://<project>.vercel.app` dari HP.
-4. Di halaman: **Pengaturan → tempel kode pairing → Sambungkan**.
+2. Salin nilai `PAANZ_HUB_SECRET` yang sama ke Paanz di laptop: **tab HP → secret hub → simpan**.
+3. Buka situs dari HP: **Pengaturan → tempel kode pairing → Sambungkan**.
 
 Cek lokal (tanpa deploy):
 
@@ -67,7 +71,10 @@ Syarat supaya wake benar-benar bekerja:
 - **Di router:** UDP port 9 (atau port yang dipilih) diteruskan ke IP LAN laptop, atau pakai fitur
   "Directed Broadcast". Tanpa ini paket dari internet berhenti di router — dari HP yang satu Wi-Fi tetap bisa.
 - Laptop harus pernah online lewat hub supaya MAC + IP LAN-nya tersimpan; kalau belum, hub membalas
-  `mac_belum_diketahui`.
+  `mac_belum_diketahui` (paket siaran tetap dikirim, cuma peluangnya kecil).
+- Bangun dari **shutdown penuh** lewat internet hanya berhasil kalau IP publik rumah benar-benar publik
+  (bukan CGNAT) **dan** router meneruskan UDP 9 ke laptop. Kalau ragu, pakai **sleep** — itu yang paling
+  reliably bangun, dan situs ini tetap menyimpan perintah di antrean sampai laptop hidup sendiri.
 
 `token` di aksi queue/take/wake adalah token pairing yang sama yang sudah dipakai HP. Hub menyimpan
 `sha256(token)` (bukan token aslinya) dan hanya menuliskannya lewat register yang lolos `PAANZ_HUB_SECRET`.
@@ -127,8 +134,10 @@ Syarat supaya wake benar-benar bekerja:
 
 Perintah yang bekerja ke jendela aktif (semuanya dieksekusi lokal di laptop, tanpa AI):
 `ketik …`, `tekan enter|tab|esc|ctrl+t|…`, `klik [kanan] [x y] [2x]`, `scroll atas|bawah N`,
-`volume naik|turun N`, `pindah ke X`, `perkecil`, `besarkan`, `tutup tab`, `tutup jendela ini`,
-`tutup X`, `apa yang terbuka`, `tutup semua` (konfirmasi dulu).
+`volume naik|turun N`, `kecerahan 40|naik|turun|maksimal|minimal`, `pindah ke X`, `perkecil`, `besarkan`,
+`tutup tab`, `tutup jendela ini`, `tutup X`, `apa yang terbuka`, `tutup semua` (konfirmasi dulu).
+Kecerahan memakai WMI panel internal laptop (`root/Wmi`, tanpa izin admin); nilai sekarang dibaca
+laptop lalu dikirim ke HP lewat `/api/state` supaya slider tidak menipu.
 
 ## Catatan jujur
 

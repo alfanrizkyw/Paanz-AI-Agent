@@ -289,14 +289,21 @@ module.exports = async function handler(req, res) {
 
   if (action === 'wake') {
     const mac = safeMac(body.mac) || (hit.macs && hit.macs[0] && hit.macs[0].mac) || '';
-    if (!mac) return send(res, 400, { ok: false, error: 'mac_belum_diketahui', detail: 'Laptop harus pernah online lewat hub supaya MAC-nya tersimpan.', store }, store);
     const lanIp = (hit.macs && hit.macs[0] && hit.macs[0].ip) || '';
     const publicIp = safeIp(
       (req.headers['x-forwarded-for'] || '').split(',')[0].trim()
       || (req.headers['x-real-ip'] || '')
     );
     const port = Math.min(65535, Math.max(1, Number(body.port) || 9));
-    const hosts = [...new Set([publicIp, broadcastOf(lanIp), lanIp].filter(Boolean))];
+    const hosts = [...new Set([publicIp, broadcastOf(lanIp), lanIp, '255.255.255.255'].filter(Boolean))];
+    if (!mac) {
+      // Tanpa MAC paket tidak sempurna, tapi siaran tetap dicoba: barangkali laptop hanya tidur.
+      const tries = await wake('ff:ff:ff:ff:ff:ff', hosts, port);
+      return send(res, 200, {
+        ok: false, error: 'mac_belum_diketahui', port, sent: tries,
+        note: 'Buka Paanz di laptop sekali saat menyala supaya alamat MAC-nya tercatat di hub.', store
+      }, store);
+    }
     const tries = await wake(mac, hosts, port);
     return send(res, 200, {
       ok: tries.some((t) => t.ok), mac, port, sent: tries,
