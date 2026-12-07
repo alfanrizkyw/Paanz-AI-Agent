@@ -15,11 +15,6 @@ function el(tag, cls, text) {
   return n;
 }
 
-function nowClock() {
-  const d = new Date();
-  return String(d.getHours()).padStart(2, '0') + '.' + String(d.getMinutes()).padStart(2, '0');
-}
-
 function fmtMs(ms) {
   if (ms == null || Number.isNaN(ms)) return '—';
   if (ms < 1000) return Math.round(ms) + 'ms';
@@ -51,7 +46,6 @@ const store = {
 
 const K = {
   conn: 'paanz.web.conn.v1',
-  hist: 'paanz.web.history.v1',
   theme: 'paanz.web.theme.v1',
   apps: 'paanz.web.apps.v1',
   queue: 'paanz.web.queue.v1',
@@ -64,51 +58,19 @@ const TIMEOUT_MS = 8000;
 const RETRY = 1;
 const PING_EVERY = 15000;
 const APPS_TTL = 6 * 3600 * 1000;
-const HISTORY_MAX = 50;
 const QUEUE_MAX = 40;
 const HUB = '/api/hub';
 
-const CHIPS = [
-  ['YouTube', 'buka YouTube'],
-  ['WhatsApp Web', 'buka WhatsApp Web'],
-  ['Chrome', 'buka Chrome'],
-  ['Maps', 'buka Google Maps'],
-  ['Spotify', 'buka Spotify'],
-  ['Screenshot', 'screenshot layar'],
-  ['Apa yang terbuka', 'apa yang terbuka'],
-  ['Statistik Laptop', 'statistik laptop']
-];
 
-/* tombol-tombol kecil untuk jendela/aplikasi yang sedang aktif di laptop */
+
+/* tombol kecil untuk jendela aktif — dikirim sebagai injeksi tombol, jadi instan */
 const PAD = [
-  ['Enter', 'tekan enter'],
-  ['Tab', 'tekan tab'],
-  ['Esc', 'tekan esc'],
-  ['Spasi', 'tekan spasi'],
-  ['Hapus', 'tekan backspace'],
-  ['↑', 'tekan up'],
-  ['↓', 'tekan down'],
-  ['←', 'tekan left'],
-  ['→', 'tekan right'],
-  ['Ctrl+T', 'tab baru'],
-  ['Ctrl+W', 'tutup tab'],
-  ['Ctrl+L', 'tekan ctrl+l'],
-  ['Ctrl+F', 'cari di halaman'],
-  ['Alt+Tab', 'ganti aplikasi'],
-  ['Win+D', 'sembunyikan semua'],
-  ['Klik', 'klik'],
-  ['Gulir atas', 'scroll atas 5'],
-  ['Gulir bawah', 'scroll bawah 5'],
-  ['Volume +', 'volume naik 3'],
-  ['Volume −', 'volume turun 3'],
-  ['Cerahkan', 'kecerahan naik 20'],
-  ['Redupkan', 'kecerahan turun 20'],
-  ['Layar penuh', 'kecerahan maksimal'],
-  ['Layar redup', 'kecerahan minimal'],
-  ['Perkecil', 'perkecil'],
-  ['Besarkan', 'besarkan'],
-  ['Tutup jendela', 'tutup jendela ini'],
-  ['Tutup aplikasi', 'tutup aplikasi ini']
+  ['Enter', 'enter'],
+  ['Esc', 'esc'],
+  ['Tab', 'tab'],
+  ['Hapus', 'backspace'],
+  ['Ganti app', 'alt+tab'],
+  ['Sembunyikan', 'win+d'],
 ];
 
 const SOURCE_LABEL = {
@@ -125,11 +87,9 @@ const SOURCE_LABEL = {
 let conn = store.get(K.conn, null);      // {url, token, device}
 let apps = [];                           // [{name, kind}]
 let appsAt = 0;
-let history = store.get(K.hist, []);
 let pingTimer = null;
 let lastGoodAt = 0;
 let offlineNoted = false;
-let pendingId = 0;
 let offlineQueue = store.get(K.queue, []);   // [{text, at, hub}]
 let queueBusy = false;
 const voice = { active: false, wantStop: false, mr: null, sr: null, srErr: null, stream: null, ctx: null, analyser: null, raf: 0, chunks: [], t0: 0 };
@@ -297,26 +257,23 @@ async function laptop(path, { method = 'GET', body, timeout = TIMEOUT_MS, retry 
   throw last;
 }
 
-/* ---------- log ---------- */
-
-function logEmptyShow(show) {
-  $('logEmpty').hidden = !show;
-}
+/* ---------- jawaban ----------
+   Hanya beberapa balasan terakhir yang tampak, tepat di bawah kolom perintah.
+   Tidak ada daftar riwayat terpisah yang mengulang hal sama. */
+const ANSWER_MAX = 3;
 
 function addPending(text, kind) {
-  const box = $('log');
-  const id = 'p' + (++pendingId);
+  const box = $('answer');
+  box.hidden = false;
   const row = el('div', 'entry');
   row.dataset.kind = kind || 'cmd';
-  row.id = id;
   const head = el('div', 'entry-head');
-  head.append(el('span', 'entry-time', nowClock()));
   const wait = el('span', 'log-pending');
   wait.append(document.createTextNode('mengirim'), el('span', 'dot3', '.'), el('span', 'dot3', '.'), el('span', 'dot3', '.'));
   head.append(wait);
   row.append(head, el('div', 'entry-q', text));
   box.prepend(row);
-  logEmptyShow(false);
+  while (box.children.length > ANSWER_MAX) box.lastElementChild.remove();
   return row;
 }
 
@@ -325,7 +282,6 @@ function renderEntry(row, { q, said, source, action, target, ms, matches, kind, 
   row.dataset.kind = kind || 'cmd';
 
   const head = el('div', 'entry-head');
-  head.append(el('span', 'entry-time', nowClock()));
   if (source) {
     const b = el('span', 'badge', SOURCE_LABEL[source] || source);
     b.dataset.src = source;
@@ -458,7 +414,6 @@ async function run(text, pick, confirmed) {
 
   try {
     await sendCmd(t, pick, row, confirmed);
-    if (!pick) pushHistory(t);
     $('fieldHint').textContent = '';
     lastGoodAt = Date.now();
   } catch (err) {
@@ -574,7 +529,6 @@ async function queueFlush() {
         offlineQueue = offlineQueue.filter((x) => x !== it);
         store.set(K.queue, offlineQueue);
         renderQueue();
-        pushHistory(it.text);
       } catch (_) {
         break;
       }
@@ -685,29 +639,6 @@ function requireConn() {
   notice('Sambungkan dulu ke laptop: tempel kode pairing dari Paanz.', 'bad', true);
   openSheet();
   return false;
-}
-
-/* ---------- riwayat ---------- */
-
-function pushHistory(text) {
-  history = [text, ...history.filter((h) => h !== text)].slice(0, HISTORY_MAX);
-  store.set(K.hist, history);
-  renderHistory();
-}
-
-function renderHistory() {
-  const ul = $('history');
-  ul.innerHTML = '';
-  $('historyEmpty').hidden = history.length > 0;
-  history.slice(0, 8).forEach((text) => {
-    const li = el('li');
-    const b = el('button', 'hist');
-    b.type = 'button';
-    b.append(el('span', 'hist-text', text), el('span', 'hist-time', 'jalankan lagi'));
-    b.addEventListener('click', () => { $('input').value = text; run(text); });
-    li.append(b);
-    ul.append(li);
-  });
 }
 
 /* ---------- saran aplikasi ---------- */
@@ -1229,6 +1160,11 @@ async function fetchState() {
     laptopState = data;
     syncBright(data && data.brightness);
     syncVol(data && data.volume);
+    if (data && data.live === false && live.want) {
+      liveStop();
+      liveFlag('off', 'mati');
+      $('liveEmpty').textContent = 'Layar live dimatikan di Paanz. Nyalakan lewat tab HP di laptop, lalu tekan Nyalakan lagi di sini.';
+    }
     lastGoodAt = Date.now();
     renderConnInfo();
     if (apps.length === 0) loadApps();
@@ -1241,6 +1177,282 @@ async function fetchState() {
     }
     return null;
   }
+}
+
+/* ---------- layar live + sentuhan ----------
+   Laptop mengirim bingkai JPEG terus-menerus (multipart), HP mengirim balik
+   satu kejadian per ketukan. Tidak ada await di jalur jari: perintah masuk antrean
+   dan dikirim berurutan, jadi geseran tetap terasa seperti touchpad. */
+
+const LIVE_HINT = 'Ketuk = klik · seret = tarik jendela · dua jari = gulir · tahan sebentar = klik kanan';
+
+const live = { want: false, on: false, fail: 0, retry: 0, hold: 0, drag: false, pinch: false, lastMove: 0, lastTap: 0, lastAt: null };const pts = new Map();
+let inputChain = Promise.resolve();
+
+function sendInput(ev) {
+  if (!conn || !conn.url) return Promise.resolve(null);
+  inputChain = inputChain
+    .then(() => laptop('/api/input', { method: 'POST', body: ev, timeout: 3500, retry: 0 }))
+    .catch(() => null);
+  return inputChain;
+}
+
+function liveUrl() {
+  return conn.url + '/api/live?t=' + encodeURIComponent(conn.token || '') + '&fps=4&w=1180&q=54&_=' + Date.now();
+}
+
+function liveFlag(state, text) {
+  const f = $('liveFlag');
+  if (f) { f.dataset.state = state; f.textContent = text; }
+}
+
+function liveStart() {
+  if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'info'); openSheet(); return; }
+  live.want = true;
+  if (live.on) return;
+  live.on = true;
+  live.fail = 0;
+  $('liveHint').textContent = LIVE_HINT;
+  $('liveEmpty').hidden = true;
+  $('liveBox').hidden = false;
+  $('liveTools').hidden = false;
+  $('btnLive').textContent = 'Matikan';
+  $('btnLiveFull').hidden = false;
+  liveFlag('wait', 'menyambung');
+  $('liveImg').src = liveUrl();
+  // Bawa kartu layar ke pandangan: di HP kartu ini bisa berada di bawah lipatan.
+  $('liveBox').scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function liveStop() {
+  live.want = false;
+  if (!live.on) return;
+  live.on = false;
+  pts.clear();
+  clearTimeout(live.hold);
+  $('liveImg').removeAttribute('src');
+  $('liveBox').classList.remove('is-full');
+  $('liveBox').hidden = true;
+  $('liveTools').hidden = true;
+  $('btnLive').textContent = 'Nyalakan';
+  $('btnLiveFull').hidden = true;
+  $('btnLiveExit').hidden = true;
+  liveFlag('off', 'mati');
+  const ex = document.exitFullscreen || document.webkitExitFullscreen;
+  if (ex && (document.fullscreenElement || document.webkitFullscreenElement)) {
+    try { Promise.resolve(ex.call(document)).catch(() => { /* sudah keluar */ }); } catch (_) { /* browser menolak */ }
+  }
+}
+
+function liveRetry() {
+  if (!live.want) return;
+  live.fail += 1;
+  if (live.fail > 4) {
+    liveFlag('bad', 'terputus');
+    $('liveHint').textContent = 'Layar berhenti terkirim. Pastikan laptop masih menyala dan Paanz terbuka, lalu nyalakan ulang.';
+    return;
+  }
+  liveFlag('wait', 'sambung ulang ' + live.fail + '/4');
+  setTimeout(() => { if (live.want) $('liveImg').src = liveUrl(); }, 900 * live.fail);
+}
+
+/** Posisi jari → 0..1 pada gambar (gambar punya rect sendiri, jadi tidak ada ruang hitam terbalik). */
+function livePoint(e) {
+  const img = $('liveImg');
+  const r = img.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  return {
+    x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+    y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
+  };
+}
+
+function liveDist() {
+  const a = [...pts.values()];
+  if (a.length < 2) return 0;
+  return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+}
+
+function liveCenterY() {
+  const a = [...pts.values()];
+  return a.reduce((s, p) => s + p.y, 0) / a.length;
+}
+
+function wireLive() {
+  const img = $('liveImg');
+  const box = $('liveBox');
+
+  $('btnLive').addEventListener('click', () => (live.want ? liveStop() : liveStart()));
+  const isLiveFull = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement)
+    || box.classList.contains('is-full');
+  const setLiveFull = (on) => {
+    $('btnLiveExit').hidden = !on;
+    $('liveHint').hidden = !on;
+  };
+  const goFull = () => {
+    const req = box.requestFullscreen || box.webkitRequestFullscreen;
+    if (!req) { box.classList.add('is-full'); setLiveFull(true); return; }  // iOS Safari: penutup CSS
+    try {
+      Promise.resolve(req.call(box)).catch(() => {
+        box.classList.add('is-full');
+        setLiveFull(true);
+      });
+    } catch (_) {
+      box.classList.add('is-full');
+      setLiveFull(true);
+    }
+  };
+  const outFull = () => {
+    box.classList.remove('is-full');
+    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+    if (ex && (document.fullscreenElement || document.webkitFullscreenElement)) {
+      try { Promise.resolve(ex.call(document)).catch(() => { }); } catch (_) { /* sudah keluar */ }
+    }
+    setLiveFull(false);
+  };
+  $('btnLiveFull').addEventListener('click', () => (isLiveFull() ? outFull() : goFull()));
+  $('btnLiveExit').addEventListener('click', outFull);
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => setLiveFull(isLiveFull())));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isLiveFull()) outFull(); });
+
+  img.addEventListener('load', () => {
+    if (!live.on) return;
+    live.fail = 0;
+    liveFlag('on', 'live');
+  });
+  img.addEventListener('error', liveRetry);
+
+  img.addEventListener('pointerdown', (e) => {
+    if (!live.on) return;
+    e.preventDefault();
+    const p = livePoint(e);
+    if (!p) return;
+    pts.set(e.pointerId, p);
+    try { img.setPointerCapture(e.pointerId); } catch (_) { /* sebagian browser menolak */ }
+    if (pts.size >= 2) {
+      live.pinch = true;
+      live.scrollBase = liveCenterY();
+      clearTimeout(live.hold);
+      if (live.drag) { live.drag = false; sendInput({ t: 'up' }); }
+      return;
+    }
+    live.drag = false;
+    live.tapAt = p;
+    clearTimeout(live.hold);
+    // tahan sebentar tanpa gerak = klik kanan
+    live.hold = setTimeout(() => {
+      if (live.on && !live.drag && pts.size === 1) sendInput({ t: 'click', btn: 'right', x: p.x, y: p.y });
+    }, 560);
+  });
+
+  img.addEventListener('pointermove', (e) => {
+    if (!live.on || !pts.has(e.pointerId)) return;
+    const p = livePoint(e);
+    if (!p) return;
+    pts.set(e.pointerId, p);
+    if (live.pinch) {
+      const y = liveCenterY();
+      const dy = live.scrollBase - y;
+      if (Math.abs(dy) > 0.06) {
+        live.scrollBase = y;
+        sendInput({ t: 'wheel', dy });
+      }
+      return;
+    }
+    const far = Math.hypot(p.x - live.tapAt.x, p.y - live.tapAt.y) > 0.02;
+    if (!live.drag && far) {
+      live.drag = true;
+      clearTimeout(live.hold);
+      sendInput({ t: 'down', x: live.tapAt.x, y: live.tapAt.y });
+    }
+    if (live.drag && Date.now() - live.lastMove > 45) {
+      live.lastMove = Date.now();
+      sendInput({ t: 'move', x: p.x, y: p.y });
+    }
+  });
+
+  const end = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const p = pts.get(e.pointerId);
+    pts.delete(e.pointerId);
+    clearTimeout(live.hold);
+    if (live.pinch) {
+      if (pts.size < 2) live.pinch = false;
+      return;
+    }
+    if (live.drag) {
+      live.drag = false;
+      sendInput({ t: 'up', x: p.x, y: p.y });
+      return;
+    }
+    if (!live.on) return;
+    const dbl = live.lastTap && Date.now() - live.lastTap < 380
+      && live.lastAt && Math.hypot(p.x - live.lastAt.x, p.y - live.lastAt.y) < 0.03;
+    live.lastTap = Date.now();
+    live.lastAt = p;
+    sendInput({ t: 'click', x: p.x, y: p.y, times: dbl ? 2 : 1 });
+  };
+
+  img.addEventListener('pointerup', end);
+  img.addEventListener('pointercancel', end);
+  img.addEventListener('lostpointercapture', end);
+  // scroll roda tikus (dipakai saat membuka layar live dari laptop/desktop)
+  img.addEventListener('wheel', (e) => {
+    if (!live.on) return;
+    e.preventDefault();
+    sendInput({ t: 'wheel', dy: e.deltaY / 300 });
+  }, { passive: false });
+
+  const typeGo = () => {
+    const v = ($('liveType').value || '').trim();
+    if (!v) { notice('Isi dulu teks yang mau diketik ke laptop.', 'info'); return; }
+    sendInput({ t: 'text', text: v });
+    $('liveType').value = '';
+  };
+  $('btnLiveType').addEventListener('click', typeGo);
+  $('liveType').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); sendInput({ t: 'key', combo: 'enter' }); typeGo(); }
+  });
+  $('btnLiveEnter').addEventListener('click', () => sendInput({ t: 'key', combo: 'enter' }));
+  $('btnLiveEsc').addEventListener('click', () => sendInput({ t: 'key', combo: 'esc' }));
+  $('btnLiveBack').addEventListener('click', () => sendInput({ t: 'key', combo: 'backspace' }));
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (live.on) { $('liveImg').removeAttribute('src'); live.on = false; liveFlag('wait', 'jeda'); }
+    } else if (live.want && !live.on) liveStart();
+  });
+}
+
+/* ---------- pemutaran ---------- */
+
+let mediaSite = 'spotify';
+
+function wireMedia() {
+  $('btnPlay').addEventListener('click', () => run('putar/jeda'));
+  $('btnNext').addEventListener('click', () => run('next'));
+  $('btnPrev').addEventListener('click', () => run('prev'));
+  $('btnFwd5').addEventListener('click', () => run('maju 10 detik'));
+  $('btnBack5').addEventListener('click', () => run('mundur 10 detik'));
+
+  const pick = (which) => {
+    mediaSite = which;
+    $('btnMediaSpotify').classList.toggle('is-on', which === 'spotify');
+    $('btnMediaSpotify').setAttribute('aria-pressed', String(which === 'spotify'));
+    $('btnMediaYoutube').classList.toggle('is-on', which === 'youtube');
+    $('btnMediaYoutube').setAttribute('aria-pressed', String(which === 'youtube'));
+  };
+  $('btnMediaSpotify').addEventListener('click', () => pick('spotify'));
+  $('btnMediaYoutube').addEventListener('click', () => pick('youtube'));
+
+  const go = () => {
+    const q = ($('mediaQ').value || '').trim();
+    if (!q) { notice('Tulis dulu judul lagu atau videonya.', 'info'); return; }
+    run('putar ' + q + ' di ' + mediaSite);
+    $('mediaQ').value = '';
+  };
+  $('btnMediaGo').addEventListener('click', go);
+  $('mediaQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
 }
 
 /* ---------- koneksi: sheet ---------- */
@@ -1437,15 +1649,6 @@ function wireVoiceButton() {
   b.addEventListener('dragstart', (e) => e.preventDefault());
 }
 
-function wireChips() {
-  const box = $('chips');
-  CHIPS.forEach(([label, cmd]) => {
-    const c = el('button', 'chip', label);
-    c.type = 'button';
-    c.addEventListener('click', () => run(cmd));
-    box.append(c);
-  });
-}
 
 /* Slider kecerahan & volume: angka dari laptop mengisi posisi slider, hasil geseran
    dikirim jadi perintah. "touch" membungkam sinkronisasi 4 detik supaya jarum tidak
@@ -1487,22 +1690,16 @@ function wireSlider(c) {
 function wirePad() {
   const box = $('padKeys');
   if (!box) return;
-  PAD.forEach(([label, cmd]) => {
+  PAD.forEach(([label, combo]) => {
     const c = el('button', 'pad-btn', label);
     c.type = 'button';
-    c.title = cmd;
-    c.addEventListener('click', () => run(cmd));
+    c.title = 'tekan ' + combo;
+    c.addEventListener('click', () => {
+      if (conn && conn.url) sendInput({ t: 'key', combo });
+      else run('tekan ' + combo);
+    });
     box.append(c);
   });
-
-  const typeGo = () => {
-    const v = ($('padType').value || '').trim();
-    if (!v) { notice('Isi dulu teks yang mau diketik.', 'info'); return; }
-    run('ketik ' + v);
-    $('padType').value = '';
-  };
-  $('padTypeGo').addEventListener('click', typeGo);
-  $('padType').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typeGo(); } });
 
   wireSlider(brightCtl);
   wireSlider(volCtl);
@@ -1620,12 +1817,12 @@ function wireTheme() {
 function init() {
   wireTheme();
   wireTabs();
-  wireChips();
   wirePad();
+  wireLive();
+  wireMedia();
   wireSheet();
   wireChat();
   wireVoiceButton();
-  renderHistory();
   renderQueue();
   renderChat();
   micProbe();
@@ -1635,10 +1832,6 @@ function init() {
   $('noticeX').addEventListener('click', () => { $('notice').hidden = true; });
   $('btnRun').addEventListener('click', () => run($('input').value));
   $('btnAsk').addEventListener('click', gotoAsk);
-  $('btnClearHistory').addEventListener('click', () => {
-    history = []; store.del(K.hist); renderHistory();
-  });
-  $('btnClearLog').addEventListener('click', () => { $('log').innerHTML = ''; logEmptyShow(true); });
 
   const input = $('input');
   input.addEventListener('input', () => { onType(); $('fieldHint').textContent = ''; });
@@ -1651,7 +1844,6 @@ function init() {
     setTimeout(() => input.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' }), 260);
   });
 
-  logEmptyShow(true);
   idleStatus();
 
   /* Tautan pairing dari laptop (#pair=alamat|token|kode): sekali buka langsung tersambung. */
@@ -1676,6 +1868,7 @@ function init() {
   });
 
   window.addEventListener('pagehide', () => {
+    if (live.want) liveStop();
     if (voice.active) {
       try { voice.mr && voice.mr.stop(); } catch (_) {}
       try { voice.sr && voice.sr.abort(); } catch (_) {}

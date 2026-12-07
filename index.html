@@ -86,7 +86,7 @@
           <div class="field">
             <label class="sr-only" for="input">Perintah untuk laptop</label>
             <textarea id="input" rows="2" spellcheck="false" autocomplete="off"
-              placeholder="contoh: buka youtube, screenshot, statistik laptop"></textarea>
+              placeholder="contoh: buka link github.com, pause, putar jazz di spotify"></textarea>
             <div class="field-row">
               <button type="button" class="go" id="btnRun">
                 <span class="go-label">Jalankan</span>
@@ -97,38 +97,78 @@
           </div>
 
           <div class="suggest" id="suggest" hidden aria-label="Saran aplikasi di laptop"></div>
+          <div class="answer" id="answer" aria-live="polite" hidden></div>
         </div>
 
-        <div class="card">
-          <h2 class="card-title">Sering dipakai</h2>
-          <div class="chips" id="chips"></div>
+        <div class="card card-live" id="liveCard">
+          <div class="card-head">
+            <h2 class="card-title">Layar laptop</h2>
+            <div class="head-actions">
+              <span class="live-flag" id="liveFlag" data-state="off">mati</span>
+              <button type="button" class="outline sm" id="btnLive">Nyalakan</button>
+              <button type="button" class="icon-btn" id="btnLiveFull" aria-label="Layar penuh" title="Layar penuh" hidden>
+                <svg width="15" height="15" viewBox="0 0 14 14" aria-hidden="true">
+                  <path d="M1.6 5V1.6H5M9 1.6h3.4V5M12.4 9v3.4H9M5 12.4H1.6V9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="live" id="liveBox" hidden>
+            <img id="liveImg" alt="Tampilan layar laptop" draggable="false" />
+            <button type="button" class="live-exit" id="btnLiveExit" hidden>Keluar</button>
+            <p class="live-hint" id="liveHint">Ketuk = klik · seret = tarik jendela · dua jari = gulir · tahan sebentar = klik kanan</p>
+          </div>
+
+          <p class="empty" id="liveEmpty">Layar laptop belum ditampilkan. Tekan <b>Nyalakan</b> — HP jadi touchpad + layar live.</p>
+
+          <div class="type-row" id="liveTools" hidden>
+            <label class="sr-only" for="liveType">Ketik ke laptop</label>
+            <input type="text" id="liveType" spellcheck="false" autocomplete="off" placeholder="ketik ke laptop…" />
+            <button type="button" class="go sm" id="btnLiveType">Kirim</button>
+            <button type="button" class="outline sm" id="btnLiveEnter" title="Enter">Enter</button>
+            <button type="button" class="outline sm" id="btnLiveEsc" title="Esc">Esc</button>
+            <button type="button" class="outline sm" id="btnLiveBack" title="Hapus satu karakter">⌫</button>
+          </div>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h2 class="card-title">Kontrol jendela aktif</h2>
-            <span class="tiny">ke app/browser yang lagi di depan</span>
+            <h2 class="card-title">Pemutaran</h2>
+            <span class="tiny">Spotify web, YouTube, VLC</span>
           </div>
-
-          <div class="pad-row">
-            <label class="sr-only" for="padType">Teks untuk diketik</label>
-            <input type="text" id="padType" spellcheck="false" autocomplete="off"
-              placeholder="ketik teks ke jendela aktif" />
-            <button type="button" class="go" id="padTypeGo">Ketik</button>
+          <div class="transport">
+            <button type="button" class="tr-btn" id="btnPrev" aria-label="Sebelumnya">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.4 3.2 6.6 8l5.8 4.8zM4.6 3.2v9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="tr-btn tr-main" id="btnPlay" aria-label="Putar atau jeda">
+              <svg width="19" height="19" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.4 12 8l-6.8 4.6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="tr-btn" id="btnNext" aria-label="Berikutnya">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 3.2 9.4 8l-5.8 4.8zM11.4 3.2v9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="tr-btn" id="btnBack5" aria-label="Mundur 10 detik">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.6 3.4a4.8 4.8 0 1 1-3.4 8.2M5.2 8.6 3.6 11.4l2.8 1.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="tr-sub">10</span>
+            </button>
+            <button type="button" class="tr-btn" id="btnFwd5" aria-label="Maju 10 detik">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.4 3.4a4.8 4.8 0 1 0 3.4 8.2M10.8 8.6l1.6 2.8-2.8 1.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="tr-sub">10</span>
+            </button>
           </div>
+          <div class="type-row">
+            <label class="sr-only" for="mediaQ">Cari lagu atau video</label>
+            <input type="text" id="mediaQ" spellcheck="false" autocomplete="off" placeholder="judul lagu / video" />
+            <button type="button" class="outline sm is-on" id="btnMediaSpotify" aria-pressed="true">Spotify</button>
+            <button type="button" class="outline sm" id="btnMediaYoutube" aria-pressed="false">YouTube</button>
+            <button type="button" class="go sm" id="btnMediaGo">Putar</button>
+          </div>
+        </div>
 
-          <div class="pad" id="padKeys"></div>
-
-          <div class="pad-row slider-row">
-            <span class="b-ico" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 14 14">
-                <circle cx="7" cy="7" r="2.7" fill="none" stroke="currentColor" stroke-width="1.25"/>
-                <path d="M7 1v1.5M7 11.5V13M1 7h1.5M11.5 7H13M2.8 2.8l1 1M10.2 10.2l1 1M11.2 2.8l-1 1M3.8 10.2l-1 1" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <label class="sr-only" for="brightRange">Kecerahan layar laptop</label>
-            <input type="range" id="brightRange" class="b-rng" min="1" max="100" step="1" value="40" />
-            <b class="b-val" id="brightVal">—</b>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Suara &amp; jendela</h2>
+            <span class="tiny">langsung dari laptop</span>
           </div>
 
           <div class="pad-row slider-row">
@@ -142,6 +182,20 @@
             <input type="range" id="volRange" class="b-rng" min="0" max="100" step="1" value="0" />
             <b class="b-val" id="volVal">—</b>
           </div>
+
+          <div class="pad-row slider-row">
+            <span class="b-ico" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 14 14">
+                <circle cx="7" cy="7" r="2.7" fill="none" stroke="currentColor" stroke-width="1.25"/>
+                <path d="M7 1v1.5M7 11.5V13M1 7h1.5M11.5 7H13M2.8 2.8l1 1M10.2 10.2l1 1M11.2 2.8l-1 1M3.8 10.2l-1 1" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <label class="sr-only" for="brightRange">Kecerahan layar laptop</label>
+            <input type="range" id="brightRange" class="b-rng" min="1" max="100" step="1" value="40" />
+            <b class="b-val" id="brightVal">—</b>
+          </div>
+
+          <div class="pad" id="padKeys"></div>
 
           <div class="pad-foot">
             <button type="button" class="outline" id="btnWake" title="Kirim paket Wake-on-LAN dari server">Bangunkan laptop</button>
@@ -158,24 +212,6 @@
           </div>
 
           <p class="tiny">Laptop mati atau tidur? Perintah tetap tersimpan di sini dan di server, lalu jalan sendiri begitu Paanz hidup lagi.</p>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h2 class="card-title">Pernah dijalankan</h2>
-            <button type="button" class="linkish" id="btnClearHistory">kosongkan</button>
-          </div>
-          <ul class="history" id="history"></ul>
-          <p class="empty" id="historyEmpty">Belum ada perintah dari HP ini.</p>
-        </div>
-
-        <div class="card col-log">
-          <div class="card-head">
-            <h2 class="card-title">Jawaban laptop</h2>
-            <button type="button" class="linkish" id="btnClearLog">bersihkan</button>
-          </div>
-          <div class="log" id="log" aria-live="polite"></div>
-          <p class="empty" id="logEmpty">Balasan laptop muncul di sini.</p>
         </div>
       </section>
 
