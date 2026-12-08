@@ -51,7 +51,8 @@ const K = {
   queue: 'paanz.web.queue.v1',
   chat: 'paanz.web.chat.v1',
   view: 'paanz.web.view.v1',
-  mic: 'paanz.web.mic.v1'
+  mic: 'paanz.web.mic.v1',
+  click: 'paanz.web.click.v1'
 };
 
 const TIMEOUT_MS = 8000;
@@ -1269,26 +1270,59 @@ async function fetchState() {
    satu kejadian per ketukan. Tidak ada await di jalur jari: perintah masuk antrean
    dan dikirim berurutan, jadi geseran tetap terasa seperti touchpad. */
 
-const LIVE_HINT = 'Ketuk layar = klik di titik itu · seret = tarik jendela · dua jari = gulir · tahan = klik kanan';
+const LIVE_HINT = 'Tuas: seret bebas ke arah mana pun = gerak kursor, ketuk = klik sesuai tombol · di layar: ketuk = klik di titik itu · dua jari = gulir · tahan = klik kanan';
 
 const live = {
   want: false, on: false, fail: 0, hold: 0, drag: false, pinch: false,
   lastMove: 0, lastTap: 0, lastAt: null, tapAt: null, scrollBase: 0,
   ab: null, blob: '', busy: false, at: [], idle: 0, full: false,
+  fps: 6, w: 1280, q: 52, tuneAt: 0, stall: 0,
 };
 const pts = new Map();
-let inputChain = Promise.resolve();
+
+/* ---------- jalur kendali ----------
+   Satu permintaan boleh terbang, sisanya ditumpuk jadi satu. Antrean yang memanjang adalah
+   jeda yang terasa: di jarak jauh RTT bisa 300 ms, dan tuas mengirim gerak tiap tarikan frame.
+   Gerak relatif dijumlahkan, gerak absolut ambil yang terbaru, ketukan/tikan tetap berurutan. */
+const inq = [];
+let inflight = false;
+const NUDGE_MAX = 120;   // batas yang diterima laptop per langkah
 
 function sendInput(ev) {
-  if (!conn || !conn.url) return Promise.resolve(null);
-  inputChain = inputChain
-    .then(() => laptop('/api/input', { method: 'POST', body: ev, timeout: 3500, retry: 0 }))
-    .catch(() => null);
-  return inputChain;
+  if (!conn || !conn.url) return;
+  const last = inq[inq.length - 1];
+  if (last && last.t === ev.t && ev.t === 'nudge') { last.dx += ev.dx; last.dy += ev.dy; }
+  else if (last && last.t === ev.t && ev.t === 'move') inq[inq.length - 1] = ev;
+  else inq.push(ev);
+  // Beban berlebih: buang gerak tertua. Ketukan, tikan, dan tombol tidak pernah dibuang.
+  if (inq.length > 6) {
+    const i = inq.findIndex((x) => x.t === 'nudge' || x.t === 'move');
+    if (i >= 0) inq.splice(i, 1);
+  }
+  pumpInput();
+}
+
+function pumpInput() {
+  if (inflight || !inq.length || !conn || !conn.url) return;
+  const ev = inq.shift();
+  if (ev.t === 'nudge') {
+    const dx = Math.max(-NUDGE_MAX, Math.min(NUDGE_MAX, ev.dx));
+    const dy = Math.max(-NUDGE_MAX, Math.min(NUDGE_MAX, ev.dy));
+    const rx = ev.dx - dx;
+    const ry = ev.dy - dy;
+    if (rx || ry) inq.unshift({ t: 'nudge', dx: rx, dy: ry });
+    if (!dx && !dy) { pumpInput(); return; }
+    ev.dx = dx; ev.dy = dy;
+  }
+  inflight = true;
+  laptop('/api/input', { method: 'POST', body: ev, timeout: 2500, retry: 0 })
+    .catch(() => null)
+    .finally(() => { inflight = false; pumpInput(); });
 }
 
 function liveUrl() {
-  return conn.url + '/api/live?t=' + encodeURIComponent(conn.token || '') + '&fps=5&w=1280&q=52';
+  return conn.url + '/api/live?t=' + encodeURIComponent(conn.token || '')
+    + '&fps=' + live.fps + '&w=' + live.w + '&q=' + live.q;
 }
 
 function liveFlag(state, text) {
@@ -1338,13 +1372,49 @@ function markFrame() {
   liveFlag('on', 'live');
   if (live.at.length > 1) {
     const span = live.at[live.at.length - 1] - live.at[0];
+    const gap = Math.round(span / (live.at.length - 1));
     const fps = ((live.at.length - 1) * 1000) / Math.max(1, span);
-    $('liveStat').textContent = fps.toFixed(1).replace('.', ',') + ' bingkai/dtk · ' + Math.round(span / (live.at.length - 1)) + ' ms';
+    $('liveStat').textContent = fps.toFixed(1).replace('.', ',') + ' bingkai/dtk · ' + gap + ' ms';
+    if (live.at.length > 3) tuneLive(gap);
   }
 }
 
+/* Jarak jauh membuat uplink lebih lambat daripada laptop menghasilkan bingkai. Laptop sudah
+   membuang bingkai saat pipanya penuh; di sini mutu diturunkan supaya pipa tidak pernah penuh,
+   dan dinaikkan lagi begitu ada ruang. Perubahan mutu menyambung ulang aliran (parameter ada di
+   URL), jadi dijeda 12 detik agar tidak bernyanyi. */
+function tuneLive(gap) {
+  live.stall = gap > 1600 ? live.stall + 1 : 0;
+  if (live.stall >= 3) { live.stall = 0; restartLive(); return; }
+  const now = Date.now();
+  if (now - live.tuneAt < 12000) return;
+  const before = live.fps + '/' + live.w + '/' + live.q;
+  if (gap > 700 && live.w > 900) live.w = 900;
+  else if (gap > 420 && live.q > 32) live.q -= 10;
+  else if (gap > 300 && live.fps > 4) live.fps = 4;
+  else if (gap < 210 && live.q < 58) live.q += 5;
+  else if (gap < 150 && live.fps < 8) live.fps = 8;
+  if (live.fps + '/' + live.w + '/' + live.q !== before) {
+    live.tuneAt = now;
+    restartLive();
+  }
+}
+
+function restartLive() {
+  if (!live.want) return;
+  if (live.ab) { try { live.ab.abort(); } catch (_) { /* sudah putus */ } live.ab = null; }
+  live.at = [];
+  live.busy = false;
+  live.fail = 0;
+  liveFlag('wait', 'menyesuaikan');
+  livePump();
+}
+
+let liveGen = 0;
+
 async function livePump() {
   if (!live.want) return;
+  const gen = ++liveGen;   // aliran lama harus diam setelah diganti, jangan ikut sambung ulang
   const ab = new AbortController();
   live.ab = ab;
   let buf = new Uint8Array(0);
@@ -1361,6 +1431,7 @@ async function livePump() {
     for (;;) {
       const { done, value } = await rd.read();
       if (done) break;
+      if (gen !== liveGen) return;
       if (value && value.length) {
         const next = new Uint8Array(buf.length + value.length);
         next.set(buf, 0);
@@ -1381,7 +1452,9 @@ async function livePump() {
     }
     throw new Error('aliran selesai');
   } catch (err) {
-    if (!live.want) return;
+    /* Aliran yang sudah diganti (mis. kualitasnya baru disesuaikan) jangan ikut menyambung ulang:
+       dua pembaca sekaligus membuat layar justru patah-patah. */
+    if (!live.want || gen !== liveGen) return;
     if (String((err && err.message) || '') === 'laptop mengirim text/html bukan layar') {
       liveFlag('bad', 'dicegat ngrok');
       liveMsg('dicegat ngrok', 'Ngrok menahan layarnya. Paanz sudah mengirim header pengabai; kalau masih gagal, pakai pairing alamat LAN (192.168.x.x:8777) atau akun ngrok tanpa halaman peringatan.');
@@ -1653,52 +1726,121 @@ function wireLive() {
   });
   $('btnLiveEnter').addEventListener('click', () => sendInput({ t: 'key', combo: 'enter' }));
 
-  /* ---- tuas analog: satu-satunya cara menggerakkan kursor ---- */
+  /* Menu klik: satu ketukan = satu aksi, dan tombol terakhir yang dipilih juga dipakai saat tuas
+     diketuk tanpa digeser. Tidak ada lapisan dialog yang harus ditutup. */
+  const CLICK = { left: { btn: 'left', times: 1 }, right: { btn: 'right', times: 1 }, double: { btn: 'left', times: 2 } };
+  const CLICK_NAME = { left: 'Klik kiri', right: 'Klik kanan', double: 'Klik ganda' };
+  const CLICK_BTN = { left: $('btnClickL'), right: $('btnClickR'), double: $('btnClickD') };
+  let clickMode = CLICK[store.get(K.click, 'left')] ? store.get(K.click, 'left') : 'left';
+
+  function paintClick() {
+    const box = $('stick');
+    Object.keys(CLICK_BTN).forEach((k) => {
+      const b = CLICK_BTN[k];
+      if (!b) return;
+      b.classList.toggle('is-active', k === clickMode);
+      b.setAttribute('aria-pressed', k === clickMode ? 'true' : 'false');
+    });
+    if (!box) return;
+    box.title = 'Seret bebas ke arah mana pun = gerak kursor · ketuk = ' + CLICK_NAME[clickMode];
+    box.setAttribute('aria-label', 'Tuas penggerak mouse, ketuk untuk ' + CLICK_NAME[clickMode]);
+  }
+
+  Object.keys(CLICK_BTN).forEach((k) => {
+    const b = CLICK_BTN[k];
+    if (!b) return;
+    b.addEventListener('click', () => {
+      clickMode = k;
+      store.set(K.click, k);
+      paintClick();
+      sendInput({ t: 'click', btn: CLICK[k].btn, times: CLICK[k].times });
+    });
+  });
+  paintClick();
+
+  /* ---- tuas analog: bebas gerak ke arah mana pun, asal gerak = titik jari menekan ----
+     Kecepatan dihitung dari waktu yang berlalu, bukan dari tick tetap: browser menunda timer
+     saat sibuk, dan kursor yang melompat-lompat itulah yang terasa sebagai jeda. Sisa gerak
+     pecahan ditabung supaya gerak pelan tidak hilang dibulatkan. */
   const stick = $('stick');
   const knob = $('stickKnob');
-  const st = { on: false, id: 0, cx: 0, cy: 0, dx: 0, dy: 0, timer: 0, moved: 0 };
-  const REACH = 33;
+  const TOP = 1150;    // px/detik saat tuas ditarik penuh
+  const st = { on: false, id: 0, cx: 0, cy: 0, bx: 0, by: 0, vx: 0, vy: 0, moved: 0, rx: 0, ry: 0,
+    last: 0, raf: 0, reach: 40, kmax: 30, dead: 3 };
   const setKnob = (x, y) => { knob.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)'; };
-  const nudge = () => { if (st.on && (st.dx || st.dy)) sendInput({ t: 'nudge', dx: st.dx, dy: st.dy }); };
-  const stickMove = (e) => {
-    let vx = e.clientX - st.cx;
-    let vy = e.clientY - st.cy;
+
+  const stickAim = (e) => {
+    let vx = e.clientX - (st.cx + st.bx);
+    let vy = e.clientY - (st.cy + st.by);
     const len = Math.hypot(vx, vy);
-    if (len > REACH) { vx *= REACH / len; vy *= REACH / len; }
     st.moved = Math.max(st.moved, len);
-    setKnob(vx, vy);
-    const k = Math.min(1, Math.hypot(vx, vy) / REACH);
-    const speed = 3 + Math.round(k * k * 34);
-    st.dx = Math.round((vx / REACH) * speed);
-    st.dy = Math.round((vy / REACH) * speed);
+    if (len > st.reach) { vx *= st.reach / len; vy *= st.reach / len; }
+    // Knob digambar dari tengah tuas, jadi ia tidak keluar lingkaran walau jari menekan di tepi.
+    let kx = st.bx + vx;
+    let ky = st.by + vy;
+    const kl = Math.hypot(kx, ky);
+    if (kl > st.kmax) { kx *= st.kmax / kl; ky *= st.kmax / kl; }
+    setKnob(kx, ky);
+    if (len < st.dead) { st.vx = 0; st.vy = 0; return; }
+    // Sedikit tarikan = pelan dan presisi, tarikan penuh = cepat; arah tetap bebas 360 derajat.
+    const mag = (Math.pow(Math.min(1, len / st.reach), 1.35) * TOP) / Math.max(1e-6, Math.hypot(vx, vy));
+    st.vx = vx * mag;
+    st.vy = vy * mag;
   };
+
+  function stickStep() {
+    if (!st.on) return;
+    st.raf = requestAnimationFrame(stickStep);
+    const now = Date.now();
+    const dt = Math.min(120, now - st.last);
+    st.last = now;
+    if (!st.vx && !st.vy) return;
+    const mx = (st.vx * dt) / 1000 + st.rx;
+    const my = (st.vy * dt) / 1000 + st.ry;
+    const dx = Math.trunc(mx);
+    const dy = Math.trunc(my);
+    st.rx = mx - dx;
+    st.ry = my - dy;
+    if (dx || dy) sendInput({ t: 'nudge', dx, dy });
+  }
+
   const stickOff = () => {
     if (!st.on) return;
     st.on = false;
-    clearInterval(st.timer);
+    cancelAnimationFrame(st.raf);
+    st.vx = 0; st.vy = 0; st.rx = 0; st.ry = 0;
     setKnob(0, 0);
     stick.classList.remove('is-on');
   };
+
   stick.addEventListener('pointerdown', (e) => {
     if (!live.on) return;
     e.preventDefault();
     wake();
     const r = stick.getBoundingClientRect();
+    const half = Math.max(28, r.width / 2);
+    const kh = Math.max(14, (knob.offsetWidth || 44) / 2);
+    st.reach = half - 6;              // sejauh mana jari boleh menarik dari titik tekan
+    st.kmax = Math.max(8, half - kh - 2);
+    st.dead = Math.max(2.5, st.reach * 0.07);
     st.on = true;
     st.id = e.pointerId;
     st.cx = r.left + r.width / 2;
     st.cy = r.top + r.height / 2;
+    st.bx = e.clientX - st.cx;   // jari boleh menekan di mana saja dalam lingkaran
+    st.by = e.clientY - st.cy;
     st.moved = 0;
+    st.rx = 0; st.ry = 0; st.last = Date.now();
     stick.classList.add('is-on');
     try { stick.setPointerCapture(e.pointerId); } catch (_) { /* sebagian browser menolak */ }
-    stickMove(e);
-    clearInterval(st.timer);
-    st.timer = setInterval(nudge, 42);
+    stickAim(e);
+    cancelAnimationFrame(st.raf);
+    st.raf = requestAnimationFrame(stickStep);
   });
-  stick.addEventListener('pointermove', (e) => { if (st.on && e.pointerId === st.id) { wake(); stickMove(e); } });
-  // tuas yang dilepas tanpa digeser = klik kiri di tempat kursor (didengar sebelum tuas dilepas)
+  stick.addEventListener('pointermove', (e) => { if (st.on && e.pointerId === st.id) { wake(); stickAim(e); } });
+  // Tuas yang dilepas tanpa digeser = klik sesuai menu; mode terakhir yang dipakai.
   stick.addEventListener('pointerup', () => {
-    if (st.on && live.on && st.moved < 8) sendInput({ t: 'click', btn: 'left' });
+    if (st.on && live.on && st.moved < 8) sendInput({ t: 'click', btn: CLICK[clickMode].btn, times: CLICK[clickMode].times });
   });
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => stick.addEventListener(ev, stickOff));
 
@@ -1717,8 +1859,6 @@ function wireLive() {
   };
   hold($('btnScrollUp'), () => sendInput({ t: 'wheel', dy: -0.5 }));
   hold($('btnScrollDown'), () => sendInput({ t: 'wheel', dy: 0.5 }));
-  $('btnClickL').addEventListener('click', () => sendInput({ t: 'click', btn: 'left' }));
-  $('btnClickR').addEventListener('click', () => sendInput({ t: 'click', btn: 'right' }));
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {

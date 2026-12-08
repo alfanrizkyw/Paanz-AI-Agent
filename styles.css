@@ -1113,8 +1113,8 @@ body.is-full { overflow: hidden; }
 .ctl[hidden] { display: none; }
 .stick {
   position: relative;
-  width: 104px;
-  height: 104px;
+  width: 116px;
+  height: 116px;
   flex: none;
   border: 1px solid var(--line);
   border-radius: 50%;
@@ -1127,7 +1127,7 @@ body.is-full { overflow: hidden; }
 .stick::after {
   content: "";
   position: absolute;
-  inset: 26px;
+  inset: 24px;
   border: 1px dashed rgba(255, 255, 255, 0.09);
   border-radius: 50%;
   pointer-events: none;
@@ -1137,9 +1137,9 @@ body.is-full { overflow: hidden; }
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 46px;
-  height: 46px;
-  margin: -23px 0 0 -23px;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
@@ -1163,3 +1163,15 @@ body.is-full { overflow: hidden; }
   touch-action: manipulation;
 }
 .mb:active { transform: scale(0.94); border-color: var(--go-line); background: var(--go-bg); }
+/* mode klik terpilih: tombolnya tetap hijau (bukan dicoret) supaya jelas dipakai ketuk-tuas. */
+.mb.is-active { border-color: var(--go-line); background: var(--go-bg); color: var(--accent); }
+.mb.is-active::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}

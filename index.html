@@ -124,7 +124,7 @@
             </div>
           </div>
 
-          <p class="live-hint" id="liveHint">Ketuk layar = klik di titik itu · seret = tarik jendela · dua jari = gulir · tahan sebentar = klik kanan</p>
+          <p class="live-hint" id="liveHint">Tuas: seret ke arah mana pun = gerak kursor, ketuk = klik sesuai tombol · di layar: ketuk = klik di titik itu · dua jari = gulir</p>
 
           <p class="empty" id="liveEmpty">Layar laptop belum ditampilkan. Tekan <b>Nyalakan</b> — HP jadi touchpad + layar live.</p>
 
@@ -135,8 +135,9 @@
               <i class="knob" id="stickKnob" aria-hidden="true"></i>
             </div>
             <div class="ctl-col">
-              <button type="button" class="mb" id="btnClickL" title="Klik kiri di posisi kursor">Klik kiri</button>
-              <button type="button" class="mb" id="btnClickR" title="Klik kanan di posisi kursor">Klik kanan</button>
+              <button type="button" class="mb" id="btnClickL" aria-pressed="true" title="Klik kiri di posisi kursor">Klik kiri</button>
+              <button type="button" class="mb" id="btnClickR" aria-pressed="false" title="Klik kanan di posisi kursor">Klik kanan</button>
+              <button type="button" class="mb" id="btnClickD" aria-pressed="false" title="Klik ganda di posisi kursor">Klik ganda</button>
             </div>
             <div class="ctl-col">
               <button type="button" class="mb" id="btnScrollUp" title="Gulir ke atas">Gulir ▲</button>
