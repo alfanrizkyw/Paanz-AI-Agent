@@ -538,23 +538,12 @@ html[data-theme="light"] #input:focus { border-color: var(--accent); }
 
 .pad-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; }
 
-/* satu baris daya: tiga aksi listrik laptop, sejajar dan tidak kepotong */
-/* empat tombol daya: dua kolom supaya label tidak pernah terpotong di lebar HP apa pun */
-.pwr-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
-
-/* baris bangun otomatis: satu deret cip yang bisa digeser, keterangan di bawahnya */
-.wakeline { margin-top: 10px; }
-.wakeline .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
-.wakeline .chips::-webkit-scrollbar { display: none; }
-.wakeline .chip { flex: 0 0 auto; }
-.wakettl { display: block; margin: 0 0 6px; letter-spacing: .02em; text-transform: uppercase; font-size: 11px; }
-.wakeline #wakeNote { margin: 7px 0 0; }
-.wakeline #btnKeep { margin-top: 4px; padding: 0; }
-#btnKeep.is-on { color: var(--accent); }
-#btnKeep.is-on::before { content: "● "; }
-.pwr { min-height: 38px; padding: 0 6px; font-size: 12.5px; text-align: center; }
+/* satu baris daya: tiga aksi, sejajar dan tidak kepotong di lebar HP apa pun */
+.pwr-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+.pwr { min-height: 38px; padding: 0 4px; font-size: 12.5px; text-align: center; white-space: nowrap; }
 .pwr.danger { color: var(--danger); border-color: rgba(232, 163, 163, 0.35); }
-#btnUnlock.is-hint { border-color: var(--go); color: var(--go); animation: nudge 1.7s var(--ease) infinite; }
+#btnKeep.is-on { color: var(--accent); border-color: var(--accent-soft); background: var(--go-bg); }
+#btnKeep.is-on::before { content: "● "; }
 
 .slider-row { align-items: center; margin-top: 12px; }
 .b-ico { display: inline-flex; align-items: center; justify-content: center; width: 17px; color: var(--dim); }
@@ -578,9 +567,6 @@ html[data-theme="light"] #input:focus { border-color: var(--accent); }
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-
-#btnWake.is-hint { border-color: var(--accent); color: var(--accent); animation: nudge 1.7s var(--ease) infinite; }
-@keyframes nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 
 /* ---------- antrean saat laptop mati ---------- */
 
@@ -1094,7 +1080,10 @@ body.is-full { overflow: hidden; }
 
 /* ---------- pemutaran ---------- */
 
+/* tombol pemutaran: dua deret ikon, tanpa kolom cari judul */
 .transport { display: flex; align-items: stretch; justify-content: center; gap: 7px; }
+.transport.tr-second { margin-top: 7px; }
+.transport.tr-second .tr-btn { min-height: 40px; background: transparent; }
 .tr-btn {
   position: relative;
   flex: 1 1 0;
@@ -1115,6 +1104,12 @@ body.is-full { overflow: hidden; }
 .tr-btn svg { display: block; }
 .tr-main { flex: 1.35 1 0; border-color: var(--go-line); background: var(--go); color: var(--go-ink); }
 .tr-main:hover { background: var(--go); filter: brightness(1.06); }
+/* ikon bertukar dari status laptop: segitiga saat berhenti, dua batang saat berjalan */
+.tr-main .ic-pause { display: none; }
+.tr-main.is-on .ic-play { display: none; }
+.tr-main.is-on .ic-pause { display: block; }
+.tr-btn.is-act { border-color: var(--go-line); background: var(--go-bg); }
+.tr-btn.is-hold { border-color: var(--accent); color: var(--accent); }
 .tr-sub {
   position: absolute;
   right: 5px; bottom: 2px;

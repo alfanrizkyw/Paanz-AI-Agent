@@ -52,9 +52,7 @@ const K = {
   chat: 'paanz.web.chat.v1',
   view: 'paanz.web.view.v1',
   mic: 'paanz.web.mic.v1',
-  click: 'paanz.web.click.v1',
-  unlockWant: 'paanz.web.unlockwant.v1',
-  wakeM: 'paanz.web.wakem.v1'
+  click: 'paanz.web.click.v1'
 };
 
 const TIMEOUT_MS = 8000;
@@ -147,13 +145,6 @@ async function ping({ quiet = false } = {}) {
     conn = { ...conn, lastMs: ms, version: data && data.version, hostname: data && data.hostname };
     if (wasDown) fetchState();
     if (wasDown && offlineQueue.length) setTimeout(queueFlush, 400);
-    /* Buka kunci yang diminta ketika laptopnya masih tidur/mati tidak hilang: dijalankan begitu
-       laptopnya muncul. Jeda sebentar supaya sambungan dan layar kunci sempat siap menerima tikikan. */
-    if (wasDown && store.get(K.unlockWant)) {
-      store.del(K.unlockWant);
-      notice('Laptop hidup lagi — membuka kunci sesuai permintaan tadi.', 'info', true);
-      setTimeout(() => doUnlock(), 1200);
-    }
     return true;
   } catch (err) {
     const e = normalizeError(err);
@@ -444,7 +435,6 @@ async function run(text, pick, confirmed) {
       $('input').value = '';
       $('fieldHint').textContent = '';
       setStatus('off', 'laptop tidak terlihat');
-      wakeHint();
     } else if (err.kind === 'auth') {
       renderEntry(row, { q: t, said: err.message, source: 'error', kind: 'error' });
       setStatus('off', 'token salah');
@@ -555,159 +545,65 @@ async function queueFlush() {
   }
 }
 
-function wakeHint() {
-  const b = $('btnWake');
-  if (b) b.classList.add('is-hint');
+/* ---------- tenaga ----------
+   Hanya dua tombol mesin yang tersisa: Tidur dan Matikan, plus satu pengingat supaya laptop
+   tidak tertidur selama layarnya dipakai. Semua jam bangun & buka kunci layar sudah dicabut. */
+
+const power = { keep: false };
+
+function paintKeep() {
+  const b = $('btnKeep');
+  if (!b) return;
+  b.classList.toggle('is-on', Boolean(power.keep));
+  b.setAttribute('aria-pressed', String(Boolean(power.keep)));
 }
 
-/* ---------- Wake-on-LAN lewat server ---------- */
-
-async function doWake() {
-  if (!conn || !conn.device || !conn.token) {
-    notice('Kode perangkat belum ada. Tempel kode pairing sekali di Pengaturan.', 'bad', true);
-    openSheet();
-    return;
-  }
-  const btn = $('btnWake');
-  const label = btn.textContent;
-  btn.disabled = true;
-  btn.classList.add('is-busy');
-  btn.textContent = 'Mengirim paket…';
-  try {
-    const d = await hubPost({ action: 'wake', device: conn.device, token: conn.token }, 12000);
-    if (d.ok) {
-      notice('Paket bangun dikirim ke ' + d.mac + '. Laptop harus dicolok listrik; hidup penuh bisa 30–60 detik. Tekan "Cari laptop" sebentar lagi.', 'good', true);
-      const t = setTimeout(() => doFind(), 12000);
-      setTimeout(() => clearTimeout(t), 40000);
-    } else if (d.error === 'mac_belum_diketahui') {
-      notice('MAC laptop belum terdaftar di server. Buka Paanz di laptop sekali saat menyala, supaya nanti bisa dibangunkan.', 'bad', true);
-    } else {
-      notice('Paket berangkat tapi server tidak yakin tembus: ' + (d.note || 'router perlu meneruskan UDP port 9 ke laptop'), 'bad', true);
-    }
-    const b = $('btnWake');
-    if (b) b.classList.remove('is-hint');
-  } catch (err) {
-    notice((err && err.message) || 'Server antrean tidak bisa dihubungi.', 'bad');
-  } finally {
-    btn.disabled = false;
-    btn.classList.remove('is-busy');
-    btn.textContent = label;
-  }
-}
-
-/* ---------- bangun otomatis ----------
-   Windows bisa menyalakan mesinnya sendiri dari jam (wake timer): tidak perlu kartu tambahan,
-   tidak perlu diatur di BIOS, tidak perlu paket Wake-on-LAN tembus router. Yang perlu hanya
-   durasinya dipilih sebelum laptop tidur atau mati, dan kabel daya terpasang. */
-
-const wake = { m: Number(store.get(K.wakeM)) || 0, at: '', keep: false, busy: false };
-
-const clockOf = (iso) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? ''
-    : String(d.getHours()).padStart(2, '0') + '.' + String(d.getMinutes()).padStart(2, '0');
-};
-
-const durText = (m) => (m >= 60 ? (m / 60) + ' jam' : m + ' menit');
-
-function paintWakeChips() {
-  const box = $('wakeChips');
-  if (!box) return;
-  box.querySelectorAll('.chip').forEach((c) => {
-    c.classList.toggle('pick', Number(c.dataset.m) === wake.m);
-  });
-}
-
-function wakeLabel() {
-  const note = $('wakeNote');
-  const keep = $('btnKeep');
-  if (keep) {
-    keep.textContent = 'Jaga tetap hidup: ' + (wake.keep ? 'nyala' : 'mati');
-    keep.classList.toggle('is-on', Boolean(wake.keep));
-  }
-  if (!note) return;
-  if (!conn || !conn.url) { note.textContent = 'Belum tersambung ke laptop.'; return; }
-  if (wake.at) {
-    note.textContent = 'Aktif — laptop menyala sendiri pukul ' + clockOf(wake.at) + '.';
-  } else if (wake.m) {
-    note.textContent = 'Terpilih ' + durText(wake.m) + '. Pasang sekarang supaya Tidur/Matikan bisa bangun sendiri.';
-  } else {
-    note.textContent = 'Mati — laptop tidak bangun sendiri.';
-  }
-}
-
-function syncWake(s) {
+function syncPower(s) {
   if (!s) return;
-  wake.at = s.wakeAt || '';
-  wake.keep = Boolean(s.keep);
-  paintWakeChips();
-  wakeLabel();
+  power.keep = Boolean(s.keep);
+  paintKeep();
 }
 
-async function powerCall(body, failText) {
+async function powerCall(body) {
   const { data } = await laptop('/api/power', { method: 'POST', body, timeout: 12000, retry: 0 });
-  if (typeof data.keep === 'boolean') wake.keep = data.keep;
-  wake.at = data.at || '';
-  paintWakeChips();
-  wakeLabel();
+  if (typeof data.keep === 'boolean') power.keep = Boolean(data.keep);
+  paintKeep();
   return data;
-}
-
-async function setWakeMinutes(m, quiet) {
-  wake.m = Math.max(0, Math.min(1440, Math.round(Number(m) || 0)));
-  store.set(K.wakeM, String(wake.m));
-  paintWakeChips();
-  wakeLabel();
-  if (!conn || !conn.url) {
-    if (!quiet) notice('Pilihan tersimpan di HP; jamnya dipasang begitu laptop tersambung.', 'info', true);
-    return;
-  }
-  if (wake.busy) return;
-  wake.busy = true;
-  try {
-    const d = await powerCall({ action: wake.m ? 'alarm' : 'cancel-alarm', m: wake.m });
-    if (!quiet) notice(d.said || 'Siap.', 'good', true);
-  } catch (err) {
-    const e = normalizeError(err);
-    wake.at = '';
-    wakeLabel();
-    if (e.status === 404) notice('Paanz di laptop belum tahu jam bangun — perbarui aplikasinya.', 'bad', true);
-    else if (!quiet) notice(failText || (e.data && (e.data.said || e.data.error)) || e.message || 'Jam bangun gagal dipasang.', 'bad', true);
-  } finally {
-    wake.busy = false;
-  }
 }
 
 async function toggleKeep() {
   if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'bad'); return; }
-  const want = !wake.keep;
+  const want = !power.keep;
+  const b = $('btnKeep');
+  if (b) b.classList.add('is-busy');
   try {
     const d = await powerCall({ action: 'keep', on: want });
-    notice(d.said || (d.keep ? 'Laptop ditahan tetap terjaga.' : 'Tahan terjaga dimatikan.'), 'good', true);
+    power.keep = Boolean(d.keep);
+    notice(d.said || (power.keep ? 'Laptop ditahan tetap terjaga.' : 'Tahan terjaga dimatikan.'), 'good', true);
   } catch (err) {
     const e = normalizeError(err);
     if (e.status === 404) notice('Paanz di laptop belum punya tahan terjaga — perbarui aplikasinya.', 'bad', true);
     else notice((e.data && (e.data.said || e.data.error)) || e.message || 'Gagal.', 'bad', true);
+  } finally {
+    if (b) b.classList.remove('is-busy');
+    paintKeep();
   }
 }
 
-/* Tidur/Matikan lewat jalur mesin (bukan perintah teks): jam bangun dipasang dulu, baru mesinnya
-   turun, jadi laptop yang tadinya "hilang" bisa kembali sendiri tanpa tombol daya. */
+/* Tidur lewat jalur mesin; Matikan tetap lewat hitungan 15 detik yang bisa dibatalkan, karena
+   mesin yang sudah mati tidak bisa dibatalkan lagi. */
 async function doPower(action) {
   if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'bad'); return; }
   const btn = $(action === 'off' ? 'btnShut' : 'btnSleep');
   const label = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.textContent = 'Menyiapkan…'; }
   try {
-    if (wake.m) await powerCall({ action: 'alarm', m: wake.m }).catch(() => null);
     if (action === 'sleep') {
       const d = await powerCall({ action: 'sleep', m: 0 });
       notice(d.said || 'Laptop tidur.', 'good', true);
     } else {
-      /* Hitungan 15 detik + tombol batal tetap dipakai untuk mematikan: tidak bisa dibatalkan
-         lagi begitu mesinnya benar-benar mati. */
       run('matikan laptop', null, true);
-      notice(wake.at ? 'Laptop mati, menyala sendiri pukul ' + clockOf(wake.at) + '.' : 'Hitungan mematikan dimulai.', 'info', true);
+      notice('Hitungan mematikan dimulai.', 'info', true);
     }
   } catch (err) {
     const e = normalizeError(err);
@@ -718,143 +614,14 @@ async function doPower(action) {
   }
 }
 
-function wireWake() {
-  const box = $('wakeChips');
-  if (box) box.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => setWakeMinutes(Number(c.dataset.m))));
+function wirePower() {
   const keep = $('btnKeep');
   if (keep) keep.addEventListener('click', toggleKeep);
-  paintWakeChips();
-  wakeLabel();
-}
-
-/* Layar kunci hanya boleh diketik oleh program yang berjalan di dalam Windows (asisten Winlogon).
-   HP-nya yang membuka kotak izin Windows di laptop, jadi tidak ada skrip yang perlu dicari
-   atau perintah yang perlu diketik manual: satu kali tekan "Ya", selamanya selesai. */
-/* HP tidak perlu menebak apakah "Ya" sudah ditekan: status asisten ikut terbaca di /api/state,
-   jadi cukup dilihat berkala sampai asisten dilaporkan hidup. */
-function watchAssistant() {
-  const until = Date.now() + 120000;
-  const t = setInterval(async () => {
-    const s = await fetchState().catch(() => null);
-    if (s && s.assistant) {
-      clearInterval(t);
-      notice('Asisten terpasang — layar kunci bisa dibuka dari HP sekarang.', 'good', true);
-      doUnlock();
-      return;
-    }
-    if (Date.now() > until) {
-      clearInterval(t);
-      notice('Belum kelihatan terpasang. Tekan "Ya" di laptop, lalu tekan Buka kunci lagi.', 'bad', true);
-    }
-  }, 4000);
-}
-
-let assistantBusy = false;
-
-async function askAssistant() {
-  if (assistantBusy) return;
-  assistantBusy = true;
-  notice('Kotak izin Windows sudah dibuka di laptop — tekan "Ya". Sekali saja, selamanya.', 'info', true);
-  try {
-    const { data } = await laptop('/api/power', {
-      method: 'POST', body: { action: 'assistant' }, timeout: 12000, retry: 0,
-    });
-    notice(data.said || 'Kotak izin Windows sudah muncul di laptop.', data.ok ? 'info' : 'bad', true);
-    if (data.ok) watchAssistant();
-  } catch (err) {
-    const e = normalizeError(err);
-    if (e.status === 404) notice('Paanz di laptop belum bisa memasang asisten — perbarui aplikasinya.', 'bad', true);
-    else notice((e.data && (e.data.said || e.data.error)) || e.message || 'Pemasangan gagal.', 'bad', true);
-  } finally {
-    assistantBusy = false;
-  }
-}
-
-/* ---------- layar kunci ----------
-   Sandi diketik oleh laptop sendiri (disimpan terenkripsi di sana), jadi tidak ada
-   satu karakter pun yang tersimpan di HP. Bila laptop mati, bangun dulu lewat WoL. */
-
-let unlockBusy = false;
-
-function syncLock(s) {
-  const b = $('btnUnlock');
-  if (b) b.classList.toggle('is-hint', Boolean(s && s.locked));
-  const del = $('btnPassDel');
-  if (del) del.hidden = !(s && s.hasPass);
-}
-
-async function doUnlock() {
-  if (unlockBusy) return;
-  if (!conn || !conn.url) {
-    notice('Belum tersambung ke laptop. Tempel kode pairing sekali di Pengaturan.', 'bad', true);
-    openSheet();
-    return;
-  }
-  const btn = $('btnUnlock');
-  const label = btn.textContent;
-  unlockBusy = true;
-  btn.disabled = true;
-  btn.classList.add('is-busy');
-  btn.textContent = 'Mengetik sandi…';
-  try {
-    const { data } = await laptop('/api/unlock', { method: 'POST', body: {}, timeout: 25000, retry: 0 });
-    store.del(K.unlockWant);
-    notice(data.said || 'Laptop terbuka.', 'good', true);
-    btn.classList.remove('is-hint');
-    await fetchState();
-  } catch (err) {
-    const e = normalizeError(err);
-    const said = (e.data && (e.data.said || e.data.error)) || e.message || 'Laptop menolak perintah ini.';
-    const pergi = e.kind === 'offline' || e.kind === 'net' || e.kind === 'timeout';
-    /* Kalau laptopnya yang menolak (asisten belum terpasang, sandi belum disimpan), permintaan
-       tadi tidak boleh mengulang sendiri tiap kali laptop terlihat hidup. */
-    if (!pergi) store.del(K.unlockWant);
-    if (pergi) {
-      store.set(K.unlockWant, '1');
-      wakeHint();
-      notice('Laptopnya sedang tidur atau mati. Permintaan buka kunci disimpan: jalan sendiri begitu laptop hidup. Tekan Bangunkan untuk menyahidupkan sekarang.', 'bad', true);
-    } else if (/belum disimpan/.test(said)) {
-      notice('Simpan sandinya sekali di Pengaturan, lalu tekan Buka kunci.', 'bad', true);
-      openSheet();
-      const i = $('passInput');
-      if (i) setTimeout(() => i.focus(), 350);
-    } else if (/asisten/.test(said)) {
-      askAssistant();
-    } else {
-      notice(said, 'bad', true);
-    }
-  } finally {
-    btn.disabled = false;
-    btn.classList.remove('is-busy');
-    btn.textContent = label;
-    unlockBusy = false;
-  }
-}
-
-async function savePass(remove) {
-  const input = $('passInput');
-  const err = $('passErr');
-  const btn = $('btnPassSave');
-  err.hidden = true;
-  if (!remove && !input.value) { err.textContent = 'Isi sandinya dulu.'; err.hidden = false; return; }
-  btn.disabled = true;
-  btn.textContent = remove ? 'Menghapus…' : 'Menyimpan…';
-  try {
-    const { data } = await laptop('/api/pass', { method: 'POST', body: { p: remove ? '' : input.value }, timeout: 20000, retry: 0 });
-    input.value = '';
-    $('passNote').textContent = data.said || 'Tersimpan.';
-    $('btnPassDel').hidden = !data.hasPass;
-    notice(data.hasPass ? 'Sandi layar kunci tersimpan di laptop.' : 'Sandi dihapus dari laptop.', 'good', true);
-    await fetchState();
-    closeSheet();
-  } catch (e2) {
-    const e = normalizeError(e2);
-    err.textContent = (e.data && e.data.error) || e.message || 'Gagal menyimpan.';
-    err.hidden = false;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Simpan';
-  }
+  const sleep = $('btnSleep');
+  if (sleep) sleep.addEventListener('click', () => doPower('sleep'));
+  const shut = $('btnShut');
+  if (shut) shut.addEventListener('click', () => doPower('off'));
+  paintKeep();
 }
 
 /* ---------- ngobrol (tab Tanya AI) ---------- */
@@ -1437,10 +1204,10 @@ async function fetchState() {
   try {
     const { data } = await laptop('/api/state', { retry: 0 });
     laptopState = data;
-    syncLock(data);
     syncBright(data && data.brightness);
     syncVol(data && data.volume);
-    syncWake(data);
+    syncPower(data);
+    syncMedia(data);
     if (data && data.live === false && live.want) {
       liveStop();
       liveFlag('off', 'mati');
@@ -1536,11 +1303,17 @@ function echoHide() {
 }
 
 /* ---------- jalur kendali ----------
-   Satu permintaan boleh terbang, sisanya ditumpuk jadi satu. Antrean yang memanjang adalah
-   jeda yang terasa: di jarak jauh RTT bisa 300 ms, dan tuas mengirim gerak tiap tarikan frame.
+   Dua permintaan boleh terbang bergantian, sisanya ditumpuk jadi satu. Antrean yang memanjang
+   adalah jeda yang terasa: di jarak jauh RTT bisa 300 ms, dan tuas mengirim gerak tiap tarikan
+   frame. Dulu hanya satu permintaan yang boleh terbang — kursor jadi melompat tiap satu RTT.
+   Sekarang dua, dengan ritme minimal 40 ms supaya ngrok tidak pernah melihat banjir permintaan.
    Gerak relatif dijumlahkan, gerak absolut ambil yang terbaru, ketukan/tikan tetap berurutan. */
 const inq = [];
-let inflight = false;
+let inflight = 0;
+let lastSentAt = 0;
+let pumpTimer = 0;
+const IN_FLIGHT_MAX = 2;
+const IN_PACE = 40;
 const NUDGE_MAX = 400;   // batas yang diterima laptop per langkah
 
 function sendInput(ev) {
@@ -1561,7 +1334,12 @@ function sendInput(ev) {
 }
 
 function pumpInput() {
-  if (inflight || !inq.length || !conn || !conn.url) return;
+  if (!inq.length || !conn || !conn.url || inflight >= IN_FLIGHT_MAX) return;
+  const gap = Date.now() - lastSentAt;
+  if (gap < IN_PACE) {
+    if (!pumpTimer) pumpTimer = setTimeout(() => { pumpTimer = 0; pumpInput(); }, IN_PACE - gap);
+    return;
+  }
   const ev = inq.shift();
   if (ev.t === 'nudge') {
     const dx = Math.max(-NUDGE_MAX, Math.min(NUDGE_MAX, ev.dx));
@@ -1572,10 +1350,11 @@ function pumpInput() {
     if (!dx && !dy) { pumpInput(); return; }
     ev.dx = dx; ev.dy = dy;
   }
-  inflight = true;
+  inflight += 1;
+  lastSentAt = Date.now();
   laptop('/api/input', { method: 'POST', body: ev, timeout: 2500, retry: 0 })
     .catch(() => null)
-    .finally(() => { inflight = false; pumpInput(); });
+    .finally(() => { inflight -= 1; pumpInput(); });
 }
 
 function liveUrl() {
@@ -1657,7 +1436,35 @@ function applyLive() {
   });
 }
 
+/* Selama jari menahan tuas, bandwidth dibagi: resolusi dan mutu bingkai diturunkan — BUKAN
+   framerate, jadi layar tetap bergerak — supaya permintaan mouse tidak mengantre di belakang
+   gambar besar. Jari lepas, mutu lama kembali. Dulu HP menghentikan bingkai saat digeret, dan
+   justru itulah yang terasa sebagai "mouse delay": layarnya membeku tepat saat digeret. */
+let dragOpt = null;
+let dragBack = 0;
+
+function liveDrag(on) {
+  if (!live.want) return;
+  if (on) {
+    if (dragOpt) return;
+    clearTimeout(dragBack);
+    dragOpt = { fps: live.fps, w: live.w, q: live.q };
+    live.w = Math.min(live.w, 900);
+    live.q = Math.min(live.q, 38);
+    applyLive();
+  } else if (dragOpt) {
+    const old = dragOpt;
+    dragOpt = null;
+    dragBack = setTimeout(() => {
+      live.fps = old.fps; live.w = old.w; live.q = old.q;
+      applyLive();
+    }, 650);
+  }
+}
+
 function tuneLive(gap) {
+  /* Selama tuas dipegang, mutu sudah dipilih sendiri: jangan dilawan oleh penyesuaian otomatis. */
+  if (dragOpt) return;
   /* Hanya bingkai yang benar-benar berhenti yang berhak menyambung ulang. Melambat dilawan dengan
      gambar yang lebih kecil, bukan dengan memutus aliran. */
   live.stall = gap > 2600 ? live.stall + 1 : 0;
@@ -1795,6 +1602,8 @@ function liveStart() {
 
 function liveStop() {
   live.want = false;
+  dragOpt = null;
+  clearTimeout(dragBack);
   echoHide();
   if (!live.on) return;
   live.on = false;
@@ -1827,10 +1636,14 @@ function liveRetry() {
   if (!live.want) return;
   live.fail += 1;
   /* Tidak ada lagi "layar berhenti": selama tombol layar belum dimatikan, HP terus mencoba,
-     cuma jeda antar upaya yang membesar sampai 6 detik. Gambar terakhir tetap tertampil. */
-  const wait = Math.min(6000, 700 * live.fail);
-  liveFlag(live.fail > 3 ? 'wait' : 'wait', live.fail > 3 ? 'mencoba lagi' : 'sambung ulang');
-  if (live.fail === 6) liveMsg('laptop sulit dijangkau', 'Laptop sulit dijangkau — mungkin sedang tidur. Layar tetap dicoba terus; tekan Bangunkan untuk menyahidupkan.');
+     cuma jeda antar upaya yang membesar sampai 5 detik. Bingkai terakhir tetap tertampil dan
+     tulisannya tetap "live" — sambung ulang terjadi tanpa suara. Baru setelah laptop benar-benar
+     hilang lebih dari 15 detik HP boleh bilang sedang mencari. */
+  const wait = Math.min(5000, 500 * live.fail);
+  if (live.got && Date.now() - live.got > 15000) {
+    liveFlag('wait', 'mencari');
+    liveMsg('mencari laptop', 'Laptop sulit dijangkau — mungkin sedang tidur. Layar dicoba terus dan sambung sendiri begitu laptopnya muncul.');
+  }
   setTimeout(() => { if (live.want) livePump(); }, wait);
 }
 
@@ -2107,12 +1920,15 @@ function wireLive() {
     st.vx = 0; st.vy = 0; st.rx = 0; st.ry = 0;
     setKnob(0, 0);
     stick.classList.remove('is-on');
+    liveDrag(false);
   };
 
   stick.addEventListener('pointerdown', (e) => {
     if (!live.on) return;
+    if (e.button) return;
     e.preventDefault();
     wake();
+    liveDrag(true);
     const r = stick.getBoundingClientRect();
     const half = Math.max(28, r.width / 2);
     const kh = Math.max(14, (knob.offsetWidth || 44) / 2);
@@ -2174,35 +1990,94 @@ function wireLive() {
   });
 }
 
-/* ---------- pemutaran ---------- */
+/* ---------- pemutaran ----------
+   Tombolnya langsung jadi tombol media di laptop: tidak lewat penalaran teks, tidak mencari judul,
+   tidak menyentuh kuota AI. Ikon play/pause bertukar dari status yang dipegang laptop, jadi HP lain
+   yang membuka situs ini menampilkan ikon yang sama. Tahan tombol detik = lompat berulang, lepas
+   berhenti — cara yang sama seperti memencet tombol di remote sungguhan. */
 
-let mediaSite = 'spotify';
+const media = { playing: false };
+
+function paintMedia() {
+  const p = $('btnPlay');
+  if (!p) return;
+  p.classList.toggle('is-on', media.playing);
+  p.setAttribute('aria-pressed', String(media.playing));
+  p.setAttribute('aria-label', media.playing ? 'Jeda' : 'Putar');
+}
+
+function syncMedia(s) {
+  if (!s || typeof s.media !== 'boolean') return;
+  media.playing = s.media;
+  paintMedia();
+}
+
+async function mediaHit(action, secs, btn) {
+  if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'bad'); return; }
+  if (btn) btn.classList.add('is-act');
+  try {
+    const body = secs ? { action, s: secs } : { action };
+    const { data } = await laptop('/api/media', { method: 'POST', body, timeout: 8000, retry: 0 });
+    if (action === 'play') media.playing = Boolean(data.playing);
+    else if (action === 'stop') media.playing = false;
+    if (!data.ok) notice((data.error && String(data.error)) || 'Laptop tidak menerima tombol ini.', 'bad', true);
+  } catch (err) {
+    const e = normalizeError(err);
+    if (e.status === 404) notice('Paanz di laptop belum tahu tombol pemutaran — perbarui aplikasinya.', 'bad', true);
+    else notice((e.data && (e.data.said || e.data.error)) || e.message || 'Tombol tidak sampai ke laptop.', 'bad', true);
+  } finally {
+    if (btn) setTimeout(() => btn.classList.remove('is-act'), 120);
+    paintMedia();
+  }
+}
+
+/* Satu tekanan langsung jalan (tanpa menunggu lepas), lalu kalau jarinya tetap menempel,
+   tekanannya diulang. Batas 12 kali supaya tidak pernah jadi lintasan tanpa akhir. */
+function wireHold(btn, action, secs) {
+  if (!btn) return;
+  let first = null, rep = null, reps = 0;
+  const clear = () => {
+    if (first) clearTimeout(first);
+    if (rep) clearInterval(rep);
+    first = rep = null;
+    reps = 0;
+    btn.classList.remove('is-hold');
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (_) { /* sebagian browser menolak */ }
+    mediaHit(action, secs, btn);
+    first = setTimeout(() => {
+      btn.classList.add('is-hold');
+      rep = setInterval(() => {
+        reps += 1;
+        if (reps > 12) { clear(); return; }
+        mediaHit(action, secs, btn);
+      }, 300);
+    }, 420);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'].forEach((ev) => btn.addEventListener(ev, clear));
+}
 
 function wireMedia() {
-  $('btnPlay').addEventListener('click', () => run('putar/jeda'));
-  $('btnNext').addEventListener('click', () => run('next'));
-  $('btnPrev').addEventListener('click', () => run('prev'));
-  $('btnFwd5').addEventListener('click', () => run('maju 10 detik'));
-  $('btnBack5').addEventListener('click', () => run('mundur 10 detik'));
-
-  const pick = (which) => {
-    mediaSite = which;
-    $('btnMediaSpotify').classList.toggle('is-on', which === 'spotify');
-    $('btnMediaSpotify').setAttribute('aria-pressed', String(which === 'spotify'));
-    $('btnMediaYoutube').classList.toggle('is-on', which === 'youtube');
-    $('btnMediaYoutube').setAttribute('aria-pressed', String(which === 'youtube'));
-  };
-  $('btnMediaSpotify').addEventListener('click', () => pick('spotify'));
-  $('btnMediaYoutube').addEventListener('click', () => pick('youtube'));
-
-  const go = () => {
-    const q = ($('mediaQ').value || '').trim();
-    if (!q) { notice('Tulis dulu judul lagu atau videonya.', 'info'); return; }
-    run('putar ' + q + ' di ' + mediaSite);
-    $('mediaQ').value = '';
-  };
-  $('btnMediaGo').addEventListener('click', go);
-  $('mediaQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  const play = $('btnPlay');
+  if (play) play.addEventListener('click', () => mediaHit('play', 0, play));
+  const next = $('btnNext');
+  if (next) next.addEventListener('click', () => mediaHit('next', 0, next));
+  const prev = $('btnPrev');
+  if (prev) prev.addEventListener('click', () => mediaHit('prev', 0, prev));
+  const stop = $('btnStop');
+  if (stop) stop.addEventListener('click', () => mediaHit('stop', 0, stop));
+  wireHold($('btnBack10'), 'back', 10);
+  wireHold($('btnFwd10'), 'fwd', 10);
+  /* Satu sentakan satu menit sudah panjang, jadi tombolnya tidak perlu ditahan — menahan hanya
+     akan menumpuk permintaan yang masing-masing butuh waktu lebih lama dari jeda antarulangan. */
+  const b60 = $('btnBack60');
+  if (b60) b60.addEventListener('click', () => mediaHit('back', 60, b60));
+  const f60 = $('btnFwd60');
+  if (f60) f60.addEventListener('click', () => mediaHit('fwd', 60, f60));
+  paintMedia();
 }
 
 /* ---------- koneksi: sheet ---------- */
@@ -2254,9 +2129,8 @@ function renderConnInfo() {
     rows.push(['Nama laptop', laptopState.hostname || conn.hostname || '—']);
     rows.push(['Suara di laptop', laptopState.stt ? 'aktif' : 'belum aktif — tetap bisa dicoba']);
     rows.push(['Aplikasi dikenali', (laptopState.apps != null ? laptopState.apps : apps.length) + ' nama']);
-    rows.push(['Layar', laptopState.locked ? 'terkunci — tekan Buka kunci'
-      : laptopState.assistant ? 'terbuka' : 'belum terdeteksi — asisten layar kunci belum dipasang']);
-    rows.push(['Sandi layar kunci', laptopState.hasPass ? 'tersimpan di laptop' : 'belum disimpan']);
+    rows.push(['Layar', laptopState.locked ? 'terkunci' : laptopState.live === false ? 'live dimatikan' : 'terbuka']);
+    rows.push(['Tahan terjaga', laptopState.keep ? 'nyala — laptop tidak tertidur' : 'mati']);
   } else {
     rows.push(['Aplikasi dikenali', apps.length ? apps.length + ' nama' : 'belum dimuat']);
   }
@@ -2494,19 +2368,8 @@ function wireSlider(c) {
 function wirePad() {
   wireSlider(brightCtl);
   wireSlider(volCtl);
-  wireWake();
+  wirePower();
 
-  const wake = $('btnWake');
-  if (wake) wake.addEventListener('click', () => doWake());
-
-  const sleep = $('btnSleep');
-  if (sleep) sleep.addEventListener('click', () => doPower('sleep'));
-  /* Tombolnya sudah berupa tindakan sadar, jadi tidak perlu konfirmasi kedua lewat cip di bawah
-       kartu. Hitungan 15 detik + tombol "Batalkan hitungan" tetap ada sebagai rem. */
-  const shut = $('btnShut');
-  if (shut) shut.addEventListener('click', () => doPower('off'));
-  const unlock = $('btnUnlock');
-  if (unlock) unlock.addEventListener('click', () => doUnlock());
   const abort = $('btnAbort');
   if (abort) abort.addEventListener('click', () => { showAbort(false); run('batal'); });
 
@@ -2532,8 +2395,6 @@ function wireSheet() {
     $('btnRecheck').textContent = 'Cek ulang';
     notice(done.ok ? 'Laptop menjawab, token diterima.' : (done.why === 'auth' ? 'Token ditolak laptop.' : 'Laptop masih belum menjawab.'), done.ok ? 'good' : 'bad');
   });
-  $('passForm').addEventListener('submit', (e) => { e.preventDefault(); savePass(false); });
-  $('btnPassDel').addEventListener('click', () => savePass(true));
   $('btnForget').addEventListener('click', () => { forget(); closeSheet(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('sheet').hidden) closeSheet();

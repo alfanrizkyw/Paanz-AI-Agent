@@ -155,33 +155,40 @@
         <div class="card">
           <div class="card-head">
             <h2 class="card-title">Pemutaran</h2>
-            <span class="tiny">Spotify web, YouTube, VLC</span>
+            <span class="tiny">tahan tombol untuk lompat jauh</span>
           </div>
           <div class="transport">
-            <button type="button" class="tr-btn" id="btnPrev" aria-label="Sebelumnya">
-              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.4 3.2 6.6 8l5.8 4.8zM4.6 3.2v9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <button type="button" class="tr-btn tr-main" id="btnPlay" aria-label="Putar atau jeda">
-              <svg width="19" height="19" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.4 12 8l-6.8 4.6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-            </button>
-            <button type="button" class="tr-btn" id="btnNext" aria-label="Berikutnya">
-              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 3.2 9.4 8l-5.8 4.8zM11.4 3.2v9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <button type="button" class="tr-btn" id="btnBack5" aria-label="Mundur 10 detik">
-              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.6 3.4a4.8 4.8 0 1 1-3.4 8.2M5.2 8.6 3.6 11.4l2.8 1.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <button type="button" class="tr-btn" id="btnBack10" aria-label="Mundur 10 detik" title="Mundur 10 detik · tahan untuk terus">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 8H6.2M8.6 5.2 5.8 8l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.4 4.6v6.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               <span class="tr-sub">10</span>
             </button>
-            <button type="button" class="tr-btn" id="btnFwd5" aria-label="Maju 10 detik">
-              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.4 3.4a4.8 4.8 0 1 0 3.4 8.2M10.8 8.6l1.6 2.8-2.8 1.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <button type="button" class="tr-btn" id="btnPrev" aria-label="Lagu atau video sebelumnya" title="Sebelumnya">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.4 3.2 6.6 8l5.8 4.8zM4.6 3.2v9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="tr-btn tr-main" id="btnPlay" aria-label="Putar" aria-pressed="false" title="Putar atau jeda">
+              <svg class="ic-play" width="19" height="19" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.4 12 8l-6.8 4.6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+              <svg class="ic-pause" width="19" height="19" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.1 3.4v9.2M9.9 3.4v9.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </button>
+            <button type="button" class="tr-btn" id="btnNext" aria-label="Lagu atau video berikutnya" title="Berikutnya">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 3.2 9.4 8l-5.8 4.8zM11.4 3.2v9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="tr-btn" id="btnFwd10" aria-label="Maju 10 detik" title="Maju 10 detik · tahan untuk terus">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 8h6.4M7.4 5.2l2.8 2.8-2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6 4.6v6.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               <span class="tr-sub">10</span>
             </button>
           </div>
-          <div class="type-row">
-            <label class="sr-only" for="mediaQ">Cari lagu atau video</label>
-            <input type="text" id="mediaQ" spellcheck="false" autocomplete="off" placeholder="judul lagu / video" />
-            <button type="button" class="outline sm is-on" id="btnMediaSpotify" aria-pressed="true">Spotify</button>
-            <button type="button" class="outline sm" id="btnMediaYoutube" aria-pressed="false">YouTube</button>
-            <button type="button" class="go sm" id="btnMediaGo">Putar</button>
+          <div class="transport tr-second">
+            <button type="button" class="tr-btn" id="btnBack60" aria-label="Mundur 1 menit" title="Mundur 1 menit">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 8H6.2M8.6 5.2 5.8 8l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.4 4.6v6.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <span class="tr-sub">60</span>
+            </button>
+            <button type="button" class="tr-btn" id="btnStop" aria-label="Hentikan pemutaran" title="Stop">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+            </button>
+            <button type="button" class="tr-btn" id="btnFwd60" aria-label="Maju 1 menit" title="Maju 1 menit">
+              <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 8h6.4M7.4 5.2l2.8 2.8-2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6 4.6v6.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <span class="tr-sub">60</span>
+            </button>
           </div>
         </div>
 
@@ -216,25 +223,9 @@
           </div>
 
           <div class="pad-row pwr-row">
-            <button type="button" class="outline pwr" id="btnWake" title="Kirim paket Wake-on-LAN dari server; coba juga cari alamat laptop">Bangunkan</button>
-            <button type="button" class="outline pwr" id="btnSleep" title="Tidur, lalu menyala sendiri sesuai jam Bangun otomatis">Tidur</button>
-            <button type="button" class="outline pwr danger" id="btnShut" title="Mati penuh; dengan jam Bangun otomatis ia menyala sendiri, biarkan dicolok listrik">Matikan</button>
-            <button type="button" class="outline pwr" id="btnUnlock" title="Laptop mengetik sendiri sandi yang tersimpan di mesinnya">Buka kunci</button>
-          </div>
-
-          <!-- Bangun sendiri: laptop menyalakan dirinya dari jam Windows, tanpa perangkat atau pengaturan manual. -->
-          <div class="wakeline">
-            <span class="tiny wakettl">Bangun otomatis</span>
-            <div class="chips" id="wakeChips">
-              <button type="button" class="chip" data-m="30">30 mnt</button>
-              <button type="button" class="chip" data-m="60">1 j</button>
-              <button type="button" class="chip" data-m="120">2 j</button>
-              <button type="button" class="chip" data-m="240">4 j</button>
-              <button type="button" class="chip" data-m="480">8 j</button>
-              <button type="button" class="chip" data-m="0">mati</button>
-            </div>
-            <p class="tiny" id="wakeNote">Belum tersambung ke laptop.</p>
-            <button type="button" class="linkish" id="btnKeep">Jaga tetap hidup: —</button>
+            <button type="button" class="outline pwr" id="btnSleep" title="Laptop tidur; bangunkan dari HP lewat Wake-on-LAN">Tidur</button>
+            <button type="button" class="outline pwr danger" id="btnShut" title="Mati penuh — nyalakan sendiri dengan tombol power">Matikan</button>
+            <button type="button" class="outline pwr" id="btnKeep" aria-pressed="false" title="Cegah laptop tertidur selama layar HP terbuka">Tetap hidup</button>
           </div>
 
           <div class="pad-foot">
@@ -310,18 +301,6 @@
           <button type="button" class="linkish danger" id="btnForget">Lupakan laptop ini</button>
         </div>
       </div>
-
-      <div class="sep"><span>sandi layar kunci</span></div>
-
-      <label class="lbl" for="passInput">Sandi Windows laptop</label>
-      <form class="search-row" id="passForm" autocomplete="off">
-        <input type="text" name="username" autocomplete="off" tabindex="-1" aria-hidden="true" hidden />
-        <input type="password" id="passInput" spellcheck="false" autocomplete="off" placeholder="Sekali saja" />
-        <button type="submit" class="outline" id="btnPassSave">Simpan</button>
-      </form>
-      <p class="tiny" id="passNote">Sandi digembok di laptop dan tidak pernah disimpan di HP atau server.</p>
-      <p class="err" id="passErr" hidden></p>
-      <button type="button" class="linkish danger" id="btnPassDel" hidden>Hapus sandi dari laptop</button>
     </div>
   </section>
 
