@@ -1238,7 +1238,10 @@ const live = {
   want: false, on: false, fail: 0, hold: 0, drag: false, pinch: false,
   lastMove: 0, lastTap: 0, lastAt: null, tapAt: null, scrollBase: 0,
   ab: null, blob: '', busy: false, at: [], idle: 0, full: false,
-  fps: 9, w: 1024, q: 48, tuneAt: 0, stall: 0, watch: 0, got: 0,
+  /* Bingkai 1280/56 butuh ±55 KB = 545 KB/dtk, sementara satu jalur ngrok cuma sanggup ±400 KB/dtk.
+     Pipa yang penuh itulah yang membuat tikus terasa delay: perintah tikus mengantre di belakang
+     gambar. Angka awal dipilih sekitar separuh pipa — layar HP memang cuma selebar ini. */
+  fps: 10, w: 980, q: 46, tuneAt: 0, stall: 0, watch: 0, got: 0,
 };
 const pts = new Map();
 
@@ -1246,7 +1249,7 @@ const pts = new Map();
    Bingkai JPEG baru terlihat di HP sekitar setengah detik sesudah laptop mengambilnya, jadi
    kursor yang hanya ikut bingkai pasti terasa telat. Tanda kursor di HP digerakkan seketika oleh
    gerakan yang baru dikirim, lalu tiap bingkai mengoreksinya dengan posisi asli dari laptop. */
-const echo = { x: -1, y: -1, sw: 0, sh: 0, at: 0, box: null };
+const echo = { x: -1, y: -1, sw: 0, sh: 0, at: 0, pred: 0, box: null };
 
 function echoEl() {
   if (echo.box && echo.box.isConnected) return echo.box;
@@ -1277,7 +1280,9 @@ function echoPaint() {
 
 function echoAnchor(cur, screen) {
   if (screen && screen[0] > 0 && screen[1] > 0) { echo.sw = screen[0]; echo.sh = screen[1]; }
-  if (cur) { echo.x = cur[0]; echo.y = cur[1]; echo.at = Date.now(); }
+  /* Posisi dari bingkai boleh menimpa perkiraan lokal, tapi tidak sebaliknya: bingkai yang tertahan
+     di pipa membawa posisi lama, dan marker yang ditarik mundur terasa seperti mouse-nya patah. */
+  if (cur && Date.now() - echo.pred > 1400) { echo.x = cur[0]; echo.y = cur[1]; echo.at = Date.now(); }
   echoPaint();
 }
 
@@ -1287,6 +1292,7 @@ function echoMove(dx, dy) {
   echo.x = Math.min(echo.sw - 1, Math.max(0, echo.x + dx));
   echo.y = Math.min(echo.sh - 1, Math.max(0, echo.y + dy));
   echo.at = Date.now();
+  echo.pred = Date.now();
   echoPaint();
 }
 
@@ -1295,6 +1301,7 @@ function echoTo(fx, fy) {
   echo.x = Math.min(echo.sw - 1, Math.max(0, fx * echo.sw));
   echo.y = Math.min(echo.sh - 1, Math.max(0, fy * echo.sh));
   echo.at = Date.now();
+  echo.pred = Date.now();
   echoPaint();
 }
 
@@ -1315,12 +1322,13 @@ let pumpTimer = 0;
 const IN_FLIGHT_MAX = 2;
 const IN_PACE = 40;
 const NUDGE_MAX = 400;   // batas yang diterima laptop per langkah
+let mvSeq = 0;           // nomor urut gerak mutlak: laptop buang angka yang lebih tua
 
 function sendInput(ev) {
   if (!conn || !conn.url) return;
   /* Gema lebih dulu, antrean kemudian: tanda kursor tidak boleh menunggu jaringan. */
   if (ev.t === 'nudge') echoMove(ev.dx, ev.dy);
-  else if (ev.t === 'move' || ev.t === 'click') { if (typeof ev.x === 'number' && typeof ev.y === 'number') echoTo(ev.x, ev.y); }
+  else if (!ev.pre && (ev.t === 'move' || ev.t === 'click')) { if (typeof ev.x === 'number' && typeof ev.y === 'number') echoTo(ev.x, ev.y); }
   const last = inq[inq.length - 1];
   if (last && last.t === ev.t && ev.t === 'nudge') { last.dx += ev.dx; last.dy += ev.dy; }
   else if (last && last.t === ev.t && ev.t === 'move') inq[inq.length - 1] = ev;
@@ -1341,6 +1349,9 @@ function pumpInput() {
     return;
   }
   const ev = inq.shift();
+  /* Posisi yang sudah dilewati target terbaru tidak perlu dikirim lagi — justru itupun yang membuat
+     kursor melompat mundur saat permintaan lama datang terlambat. */
+  if (ev.t === 'move' && ev.seq && inq.some((x) => x.t === 'move' && x.seq > ev.seq)) { pumpInput(); return; }
   if (ev.t === 'nudge') {
     const dx = Math.max(-NUDGE_MAX, Math.min(NUDGE_MAX, ev.dx));
     const dy = Math.max(-NUDGE_MAX, Math.min(NUDGE_MAX, ev.dy));
@@ -1400,7 +1411,7 @@ function showFrame(bytes) {
   img.src = u;
 }
 
-function markFrame() {
+function markFrame(same) {
   if (!live.on) return;
   live.fail = 0;
   const now = Date.now();
@@ -1409,6 +1420,10 @@ function markFrame() {
      daripada tertinggal di tempat yang salah. */
   if (echo.at && now - echo.at > 8000) { echo.at = 0; echo.x = -1; }
   echoPaint();
+  /* Detak "layar sama": bukti aliran masih hidup, tapi bukan gambar baru. Kecepatan aliran sengaja
+     tidak dihitung dari detak, supaya layar diam tidak dibaca HP sebagai pipa lambat lalu
+     menurunkan sendiri kualitas gambarnya. */
+  if (same) return;
   live.at.push(now);
   if (live.at.length > 8) live.at.shift();
   liveFlag('on', 'live');
@@ -1449,8 +1464,8 @@ function liveDrag(on) {
     if (dragOpt) return;
     clearTimeout(dragBack);
     dragOpt = { fps: live.fps, w: live.w, q: live.q };
-    live.w = Math.min(live.w, 900);
-    live.q = Math.min(live.q, 38);
+    live.w = Math.min(live.w, 820);
+    live.q = Math.min(live.q, 34);
     applyLive();
   } else if (dragOpt) {
     const old = dragOpt;
@@ -1471,10 +1486,10 @@ function tuneLive(gap) {
   if (live.stall >= 2) { live.stall = 0; restartLive(true); return; }
   if (Date.now() - live.tuneAt < 5000) return;
   const before = live.fps + '/' + live.w + '/' + live.q;
-  if (gap > 900 && live.w > 780) live.w = 780;
-  else if (gap > 620 && live.q > 34) live.q -= 6;
+  if (gap > 900 && live.w > 760) live.w = 760;
+  else if (gap > 620 && live.q > 30) live.q -= 6;
   else if (gap > 430 && live.fps > 6) live.fps = 6;
-  else if (gap < 250 && live.q < 54) live.q += 4;
+  else if (gap < 260 && live.q < 58) live.q += 4;
   else if (gap < 210 && live.w < 1180) live.w = 1180;
   else if (gap < 180 && live.fps < 12) live.fps = 12;
   if (live.fps + '/' + live.w + '/' + live.q !== before) applyLive();
@@ -1543,13 +1558,15 @@ async function livePump() {
         if (!m) { buf = buf.subarray(h + 2); continue; }
         const cm = /x-cur:\s*(-?\d+)\s*,\s*(-?\d+)/i.exec(hdr);
         const sm = /x-screen:\s*(\d+)\s*,\s*(\d+)/i.exec(hdr);
+        const same = /x-same:\s*1/i.test(hdr);
         if (cm || sm) {
           echoAnchor(cm ? [Number(cm[1]), Number(cm[2])] : null, sm ? [Number(sm[1]), Number(sm[2])] : null);
         }
         const start = h + 4;
         const end = start + Number(m[1]);
         if (buf.length < end + 2) break;
-        showFrame(buf.subarray(start, end));
+        if (same) markFrame(true);
+        else showFrame(buf.subarray(start, end));
         buf = buf.subarray(end + 2);
       }
     }
@@ -1910,7 +1927,18 @@ function wireLive() {
     const dy = Math.trunc(my);
     st.rx = mx - dx;
     st.ry = my - dy;
-    if (dx || dy) sendInput({ t: 'nudge', dx, dy });
+    if (dx || dy) {
+      if (echo.sw > 0 && echo.sh > 0) {
+        /* Gerak MUTLAK, bukan langkah relatif: satu permintaan yang hilang atau telat tidak lagi
+           menggeser kursor menumpuk, dan HP cuma perlu mengirim target terbaru. Marker digerakkan
+           duluan di HP, jadi tangan melihat hasilnya seketika walau laptop telat ratusan ms. */
+        echoMove(dx, dy);
+        /* Nomor urut ikut jam supaya halaman yang dibuka ulang tidak kalah dengan sisa angka sesi
+           lama — laptop membuang gerak bernomor lebih kecil. */
+        mvSeq = Math.max(mvSeq + 1, Math.floor(Date.now() / 10));
+        sendInput({ t: 'move', x: echo.x / (echo.sw - 1), y: echo.y / (echo.sh - 1), seq: mvSeq, pre: true });
+      } else sendInput({ t: 'nudge', dx, dy });
+    }
   }
 
   const stickOff = () => {
