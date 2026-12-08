@@ -514,11 +514,6 @@ html[data-theme="light"] #input:focus { border-color: var(--accent); }
 .pad-row input { flex: 1 1 auto; min-width: 0; }
 
 
-.pad {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
-  gap: 6px;
-}
 .pad-btn {
   display: flex;
   align-items: center;
@@ -541,7 +536,12 @@ html[data-theme="light"] #input:focus { border-color: var(--accent); }
 .pad-btn:hover { border-color: var(--go-line); background: var(--go-bg); }
 .pad-btn:active { transform: scale(0.93); }
 
-.pad-foot { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+.pad-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; }
+
+/* satu baris daya: tiga aksi listrik laptop, sejajar dan tidak kepotong */
+.pwr-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+.pwr { min-height: 38px; padding: 0 6px; font-size: 12.5px; text-align: center; }
+.pwr.danger { color: var(--danger); border-color: rgba(232, 163, 163, 0.35); }
 
 .slider-row { align-items: center; margin-top: 12px; }
 .b-ico { display: inline-flex; align-items: center; justify-content: center; width: 17px; color: var(--dim); }
@@ -918,26 +918,130 @@ html[data-theme="light"] .backdrop { background: rgba(25, 26, 30, 0.34); }
   cursor: crosshair;
 }
 .live img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.live:fullscreen, .live.is-full { border: 0; border-radius: 0; background: #000; }
+
+/* layar penuh: kacamata sama seperti pemutar video — hitam penuh, kontrol mengambang */
+.live:fullscreen, .live.is-full {
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  aspect-ratio: auto;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+}
 .live.is-full { position: fixed; inset: 0; z-index: 60; }
-.live:fullscreen img, .live.is-full img { width: 100vw; height: 100vh; }
-.live:fullscreen .live-hint, .live.is-full .live-hint { bottom: calc(14px + env(safe-area-inset-bottom)); }
+/* kabut pada kartu mengurung posisi tetap, jadi bingkainya tidak benar-benar menutupi layar */
+body.is-full .card-live { backdrop-filter: none; -webkit-backdrop-filter: none; }
+/* kepala aplikasi lengket dan bisa menindih bingkai di browser tanpa API layar penuh */
+body.is-full .topbar, body.is-full .seg { display: none; }
+.live:fullscreen img, .live.is-full img { width: 100vw; height: 100vh; height: 100dvh; }
+body.is-full { overflow: hidden; }
+.live:fullscreen .live-top, .live.is-full .live-top {
+  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
+  top: max(10px, env(safe-area-inset-top));
+}
+.live:fullscreen .ctl, .live.is-full .ctl {
+  position: absolute;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 15px;
+  background: rgba(12, 13, 16, 0.78);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  z-index: 2;
+}
+.live:fullscreen .ctl .type-row, .live.is-full .ctl .type-row {
+  flex-wrap: nowrap;
+  margin: 0;
+  gap: 6px;
+}
+.live:fullscreen .ctl .type-row input, .live.is-full .ctl .type-row input { flex: 1 1 96px; min-height: 30px; font-size: 12px; }
+.live:fullscreen .ctl .type-row .go.sm, .live.is-full .ctl .type-row .go.sm,
+.live:fullscreen .ctl .type-row .outline.sm, .live.is-full .ctl .type-row .outline.sm {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.live:fullscreen .ctl .stick, .live.is-full .ctl .stick { width: 84px; height: 84px; }
+.live:fullscreen .ctl .stick::after, .live.is-full .ctl .stick::after { inset: 21px; }
+.live:fullscreen .ctl .knob, .live.is-full .ctl .knob { width: 38px; height: 38px; margin: -19px 0 0 -19px; }
+.live:fullscreen .ctl .mb, .live.is-full .ctl .mb { min-width: 50px; min-height: 32px; padding: 0 8px; font-size: 12px; }
+.live:fullscreen .ctl .ctl-col, .live.is-full .ctl .ctl-col { gap: 5px; }
+/* layar melebar: satu baris ramping supaya layar laptop tetap lega */
+@media (orientation: landscape) {
+  .live:fullscreen .ctl, .live.is-full .ctl { display: flex; align-items: center; gap: 9px; }
+  .live:fullscreen .ctl .type-row, .live.is-full .ctl .type-row { flex: 0 1 auto; min-width: 0; }
+  .live:fullscreen .ctl .type-row input, .live.is-full .ctl .type-row input { flex: 0 1 clamp(84px, 17vw, 148px); min-width: 0; }
+}
+/* kontrol dan keterangan hilang sendiri saat layar penuh, muncul lagi saat disentuh */
+.live.idle .ctl, .live.idle .live-hint { opacity: 0; pointer-events: none; }
+.live .ctl, .live .live-hint { transition: opacity 0.22s ease; }
+.live.idle .live-top { opacity: 0.25; }
+
+.live-top {
+  position: absolute;
+  left: 6px; right: 6px; top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+.live-stat {
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--pill);
+  background: rgba(10, 11, 13, 0.6);
+  color: #cdd3da;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+}
+.ctl-exit {
+  pointer-events: auto;
+  min-height: 32px;
+  padding: 0 13px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--pill);
+  background: rgba(10, 11, 13, 0.66);
+  color: #eef1f4;
+  font-size: 12.5px;
+}
+.ctl-exit:active { transform: scale(0.97); }
 
 .live-hint {
-  position: absolute;
-  left: 8px; right: 8px; bottom: 8px;
-  margin: 0;
-  padding: 6px 9px;
-  border-radius: var(--radius-sm);
+  margin: 9px 2px 0;
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: center;
+}
+.live:fullscreen .live-hint, .live.is-full .live-hint { display: none; }
+
+.live-top-act { display: flex; align-items: center; gap: 7px; pointer-events: auto; }
+.icon-btn.glass {
+  min-width: 32px;
+  min-height: 32px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
   background: rgba(10, 11, 13, 0.62);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  color: #dbe0e6;
-  font-size: 11.5px;
-  line-height: 1.35;
-  text-align: center;
-  pointer-events: none;
+  color: #e9edf1;
 }
+.icon-btn.glass[hidden] { display: none; }
+/* saat sudah layar penuh, cukup satu tombol keluar */
+.live:fullscreen #btnLiveFull, .live.is-full #btnLiveFull { display: none; }
 
 .live-flag {
   flex: none;
@@ -992,19 +1096,68 @@ html[data-theme="light"] .backdrop { background: rgba(25, 26, 30, 0.34); }
 
 /* ukuran kecil untuk tombol yang menumpuk di kartu */
 .go.sm, .outline.sm { min-height: 34px; padding: 0 11px; font-size: 12.5px; }
-.live-exit {
-  position: absolute;
-  top: calc(8px + env(safe-area-inset-top));
-  right: 8px;
-  z-index: 2;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: var(--pill);
-  background: rgba(12, 13, 15, 0.62);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-  color: #e9edf1;
-  font-size: 12.5px;
-  cursor: pointer;
+/* ---------- tuas analog + klik ---------- */
+
+.ctl-slot { display: block; }
+.ctl {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 14px;
+  margin-top: 12px;
 }
+.ctl .type-row { grid-column: 1 / -1; }
+.ctl[hidden] { display: none; }
+.stick {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.04) 0 58%, transparent 60%),
+    var(--bg-soft);
+  touch-action: none;
+  cursor: grab;
+}
+.stick::after {
+  content: "";
+  position: absolute;
+  inset: 26px;
+  border: 1px dashed rgba(255, 255, 255, 0.09);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.stick.is-on { border-color: var(--go-line); }
+.knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  transition: transform 90ms linear;
+  pointer-events: none;
+}
+.stick.is-on .knob { transition: none; }
+.ctl-col { display: grid; gap: 6px; }
+.mb {
+  min-width: 62px;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mb:active { transform: scale(0.94); border-color: var(--go-line); background: var(--go-bg); }

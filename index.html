@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#101114" />
   <meta name="color-scheme" content="dark light" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2314161a'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%232f8d72'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23e5b566' stroke-width='1.6'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
@@ -91,7 +92,6 @@
               <button type="button" class="go" id="btnRun">
                 <span class="go-label">Jalankan</span>
               </button>
-              <button type="button" class="quiet" id="btnAsk" title="Buka tab Tanya AI">Tanya AI</button>
               <span class="field-hint" id="fieldHint"></span>
             </div>
           </div>
@@ -106,29 +106,48 @@
             <div class="head-actions">
               <span class="live-flag" id="liveFlag" data-state="off">mati</span>
               <button type="button" class="outline sm" id="btnLive">Nyalakan</button>
-              <button type="button" class="icon-btn" id="btnLiveFull" aria-label="Layar penuh" title="Layar penuh" hidden>
-                <svg width="15" height="15" viewBox="0 0 14 14" aria-hidden="true">
-                  <path d="M1.6 5V1.6H5M9 1.6h3.4V5M12.4 9v3.4H9M5 12.4H1.6V9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-                </svg>
-              </button>
             </div>
           </div>
 
           <div class="live" id="liveBox" hidden>
             <img id="liveImg" alt="Tampilan layar laptop" draggable="false" />
-            <button type="button" class="live-exit" id="btnLiveExit" hidden>Keluar</button>
-            <p class="live-hint" id="liveHint">Ketuk = klik · seret = tarik jendela · dua jari = gulir · tahan sebentar = klik kanan</p>
+            <div class="live-top">
+              <span class="live-stat" id="liveStat">menyambung…</span>
+              <div class="live-top-act">
+                <button type="button" class="icon-btn glass" id="btnLiveFull" aria-label="Layar penuh" title="Layar penuh" hidden>
+                  <svg width="15" height="15" viewBox="0 0 14 14" aria-hidden="true">
+                    <path d="M1.6 5V1.6H5M9 1.6h3.4V5M12.4 9v3.4H9M5 12.4H1.6V9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                  </svg>
+                </button>
+                <button type="button" class="ctl-exit" id="btnLiveExit" hidden>Keluar</button>
+              </div>
+            </div>
           </div>
+
+          <p class="live-hint" id="liveHint">Ketuk layar = klik di titik itu · seret = tarik jendela · dua jari = gulir · tahan sebentar = klik kanan</p>
 
           <p class="empty" id="liveEmpty">Layar laptop belum ditampilkan. Tekan <b>Nyalakan</b> — HP jadi touchpad + layar live.</p>
 
-          <div class="type-row" id="liveTools" hidden>
-            <label class="sr-only" for="liveType">Ketik ke laptop</label>
-            <input type="text" id="liveType" spellcheck="false" autocomplete="off" placeholder="ketik ke laptop…" />
-            <button type="button" class="go sm" id="btnLiveType">Kirim</button>
-            <button type="button" class="outline sm" id="btnLiveEnter" title="Enter">Enter</button>
-            <button type="button" class="outline sm" id="btnLiveEsc" title="Esc">Esc</button>
-            <button type="button" class="outline sm" id="btnLiveBack" title="Hapus satu karakter">⌫</button>
+          <div id="ctlSlot" class="ctl-slot"></div>
+
+          <div class="ctl" id="ctlDock" hidden>
+            <div class="stick" id="stick" role="application" aria-label="Tuas penggerak mouse" title="Seret untuk menggerakkan kursor, tekan untuk klik kiri">
+              <i class="knob" id="stickKnob" aria-hidden="true"></i>
+            </div>
+            <div class="ctl-col">
+              <button type="button" class="mb" id="btnClickL" title="Klik kiri di posisi kursor">Kiri</button>
+              <button type="button" class="mb" id="btnClickR" title="Klik kanan di posisi kursor">Kanan</button>
+            </div>
+            <div class="ctl-col">
+              <button type="button" class="mb" id="btnScrollUp" aria-label="Gulir ke atas" title="Gulir ke atas">▲</button>
+              <button type="button" class="mb" id="btnScrollDown" aria-label="Gulir ke bawah" title="Gulir ke bawah">▼</button>
+            </div>
+            <div class="type-row">
+              <label class="sr-only" for="liveType">Ketik ke laptop</label>
+              <input type="text" id="liveType" spellcheck="false" autocomplete="off" placeholder="ketik ke laptop…" />
+              <button type="button" class="go sm" id="btnLiveType">Kirim</button>
+              <button type="button" class="outline sm" id="btnLiveEnter" title="Tekan Enter">Enter</button>
+            </div>
           </div>
         </div>
 
@@ -195,10 +214,14 @@
             <b class="b-val" id="brightVal">—</b>
           </div>
 
-          <div class="pad" id="padKeys"></div>
+          <div class="pad-row pwr-row">
+            <button type="button" class="outline pwr" id="btnWake" title="Kirim paket Wake-on-LAN dari server">Bangunkan</button>
+            <button type="button" class="outline pwr" id="btnSleep" title="Laptop tidur, masih bisa dibangunkan dari HP">Tidur</button>
+            <button type="button" class="outline pwr danger" id="btnShut" title="Mati penuh, laptop harus dicolok listrik">Matikan</button>
+          </div>
 
           <div class="pad-foot">
-            <button type="button" class="outline" id="btnWake" title="Kirim paket Wake-on-LAN dari server">Bangunkan laptop</button>
+            <button type="button" class="linkish danger" id="btnAbort" hidden>Batalkan hitungan</button>
             <button type="button" class="linkish danger" id="btnCloseAll">Tutup semua aplikasi</button>
           </div>
 

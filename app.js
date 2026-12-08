@@ -64,15 +64,6 @@ const HUB = '/api/hub';
 
 
 /* tombol kecil untuk jendela aktif — dikirim sebagai injeksi tombol, jadi instan */
-const PAD = [
-  ['Enter', 'enter'],
-  ['Esc', 'esc'],
-  ['Tab', 'tab'],
-  ['Hapus', 'backspace'],
-  ['Ganti app', 'alt+tab'],
-  ['Sembunyikan', 'win+d'],
-];
-
 const SOURCE_LABEL = {
   local: 'dikenali',
   ai: 'lewat AI',
@@ -277,6 +268,16 @@ function addPending(text, kind) {
   return row;
 }
 
+// Laptop menjadwalkan mati 15 detik: tombol batal hanya muncul selama hitungan itu.
+let abortTimer = 0;
+function showAbort(on) {
+  const b = $('btnAbort');
+  if (!b) return;
+  clearTimeout(abortTimer);
+  b.hidden = !on;
+  if (on) abortTimer = setTimeout(() => { b.hidden = true; }, 18000);
+}
+
 function renderEntry(row, { q, said, source, action, target, ms, matches, kind, meta, confirm }) {
   row.innerHTML = '';
   row.dataset.kind = kind || 'cmd';
@@ -306,10 +307,12 @@ function renderEntry(row, { q, said, source, action, target, ms, matches, kind, 
     no.type = 'button';
     yes.addEventListener('click', () => {
       wrap.querySelectorAll('.chip').forEach((x) => { x.disabled = true; });
+      if (action === 'power') showAbort(true);
       run(q, null, true);
     });
     no.addEventListener('click', () => {
       wrap.querySelectorAll('.chip').forEach((x) => { x.disabled = true; });
+      if (action === 'power') showAbort(false);
       renderEntry(row, { q, said: 'Dibatalkan.', source: 'local', kind: 'cmd' });
     });
     wrap.append(yes, no);
@@ -1184,9 +1187,14 @@ async function fetchState() {
    satu kejadian per ketukan. Tidak ada await di jalur jari: perintah masuk antrean
    dan dikirim berurutan, jadi geseran tetap terasa seperti touchpad. */
 
-const LIVE_HINT = 'Ketuk = klik · seret = tarik jendela · dua jari = gulir · tahan sebentar = klik kanan';
+const LIVE_HINT = 'Ketuk layar = klik di titik itu · seret = tarik jendela · dua jari = gulir · tahan = klik kanan';
 
-const live = { want: false, on: false, fail: 0, retry: 0, hold: 0, drag: false, pinch: false, lastMove: 0, lastTap: 0, lastAt: null };const pts = new Map();
+const live = {
+  want: false, on: false, fail: 0, hold: 0, drag: false, pinch: false,
+  lastMove: 0, lastTap: 0, lastAt: null, tapAt: null, scrollBase: 0,
+  ab: null, blob: '', busy: false, at: [], idle: 0, full: false,
+};
+const pts = new Map();
 let inputChain = Promise.resolve();
 
 function sendInput(ev) {
@@ -1198,28 +1206,138 @@ function sendInput(ev) {
 }
 
 function liveUrl() {
-  return conn.url + '/api/live?t=' + encodeURIComponent(conn.token || '') + '&fps=4&w=1180&q=54&_=' + Date.now();
+  return conn.url + '/api/live?t=' + encodeURIComponent(conn.token || '') + '&fps=5&w=1280&q=52';
 }
 
 function liveFlag(state, text) {
   const f = $('liveFlag');
   if (f) { f.dataset.state = state; f.textContent = text; }
+  const s = $('liveStat');
+  if (s && (state === 'off' || state === 'bad')) s.textContent = state === 'bad' ? 'terputus' : 'mati';
+}
+
+/* ngrok menyuntik halaman peringatan ke permintaan yang tampak seperti browser,
+   termasuk <img>, jadi aliran diambil dengan fetch (header pengabai bisa dikirim)
+   dan tiap bingkai dilepas sebagai blob URL. */
+const CRLFCRLF = new Uint8Array([13, 10, 13, 10]);
+const dec = new TextDecoder('latin1');
+
+function findSeq(buf, seq, from) {
+  for (let i = from; i <= buf.length - seq.length; i += 1) {
+    let k = 0;
+    while (k < seq.length && buf[i + k] === seq[k]) k += 1;
+    if (k === seq.length) return i;
+  }
+  return -1;
+}
+
+function showFrame(bytes) {
+  const img = $('liveImg');
+  if (live.busy) return;                       // buang bingkai daripada menumpuk di antrean HP
+  live.busy = true;
+  const u = URL.createObjectURL(new Blob([bytes.slice()], { type: 'image/jpeg' }));
+  const done = () => {
+    live.busy = false;
+    if (live.blob) URL.revokeObjectURL(live.blob);
+    live.blob = u;
+    markFrame();
+  };
+  img.addEventListener('load', done, { once: true });
+  img.addEventListener('error', () => { live.busy = false; URL.revokeObjectURL(u); }, { once: true });
+  img.src = u;
+}
+
+function markFrame() {
+  if (!live.on) return;
+  live.fail = 0;
+  const now = Date.now();
+  live.at.push(now);
+  if (live.at.length > 8) live.at.shift();
+  liveFlag('on', 'live');
+  if (live.at.length > 1) {
+    const span = live.at[live.at.length - 1] - live.at[0];
+    const fps = ((live.at.length - 1) * 1000) / Math.max(1, span);
+    $('liveStat').textContent = fps.toFixed(1).replace('.', ',') + ' bingkai/dtk · ' + Math.round(span / (live.at.length - 1)) + ' ms';
+  }
+}
+
+async function livePump() {
+  if (!live.want) return;
+  const ab = new AbortController();
+  live.ab = ab;
+  let buf = new Uint8Array(0);
+  try {
+    const r = await fetch(liveUrl(), {
+      headers: { 'ngrok-skip-browser-warning': '1' },
+      cache: 'no-store',
+      signal: ab.signal,
+    });
+    const ct = r.headers.get('content-type') || '';
+    if (!r.body) { $('liveImg').src = liveUrl(); return; }   // browser tanpa aliran: balik ke <img>
+    if (!r.ok || !/multipart/i.test(ct)) throw new Error('laptop mengirim ' + (ct.split(';')[0] || ' Respons') + ' bukan layar');
+    const rd = r.body.getReader();
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      if (value && value.length) {
+        const next = new Uint8Array(buf.length + value.length);
+        next.set(buf, 0);
+        next.set(value, buf.length);
+        buf = next;
+      }
+      for (;;) {
+        const h = findSeq(buf, CRLFCRLF, 0);
+        if (h < 0) break;
+        const m = /content-length:\s*(\d+)/i.exec(dec.decode(buf.subarray(0, h)));
+        if (!m) { buf = buf.subarray(h + 2); continue; }
+        const start = h + 4;
+        const end = start + Number(m[1]);
+        if (buf.length < end + 2) break;
+        showFrame(buf.subarray(start, end));
+        buf = buf.subarray(end + 2);
+      }
+    }
+    throw new Error('aliran selesai');
+  } catch (err) {
+    if (!live.want) return;
+    if (String((err && err.message) || '') === 'laptop mengirim text/html bukan layar') {
+      liveFlag('bad', 'dicegat ngrok');
+      liveMsg('dicegat ngrok', 'Ngrok menahan layarnya. Paanz sudah mengirim header pengabai; kalau masih gagal, pakai pairing alamat LAN (192.168.x.x:8777) atau akun ngrok tanpa halaman peringatan.');
+      return;
+    }
+    liveRetry();
+  }
+}
+
+/* Bingkai pertama dari potret tunggal: layar sudah terlihat sebelum aliran sempat tersambung. */
+async function livePeek() {
+  try {
+    const r = await fetch(conn.url + '/api/shot?t=' + encodeURIComponent(conn.token || ''), {
+      headers: { 'ngrok-skip-browser-warning': '1' },
+      cache: 'no-store',
+    });
+    if (!r.ok) return;
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (live.want && !live.at.length) showFrame(bytes);
+  } catch (_) { /* aliran tetap yang utama */ }
 }
 
 function liveStart() {
-  if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'info'); openSheet(); return; }
-  live.want = true;
+  if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'info'); openSheet(); return; }  live.want = true;
   if (live.on) return;
   live.on = true;
   live.fail = 0;
+  live.at = [];
   $('liveHint').textContent = LIVE_HINT;
   $('liveEmpty').hidden = true;
   $('liveBox').hidden = false;
-  $('liveTools').hidden = false;
+  $('ctlDock').hidden = false;
   $('btnLive').textContent = 'Matikan';
   $('btnLiveFull').hidden = false;
   liveFlag('wait', 'menyambung');
-  $('liveImg').src = liveUrl();
+  $('liveStat').textContent = 'menyambung…';
+  livePeek();
+  livePump();
   // Bawa kartu layar ke pandangan: di HP kartu ini bisa berada di bawah lipatan.
   $('liveBox').scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
@@ -1230,13 +1348,22 @@ function liveStop() {
   live.on = false;
   pts.clear();
   clearTimeout(live.hold);
+  clearTimeout(live.idle);
+  if (live.ab) { try { live.ab.abort(); } catch (_) { /* sudah putus */ } live.ab = null; }
+  if (live.blob) { URL.revokeObjectURL(live.blob); live.blob = ''; }
+  live.busy = false;
+  live.at = [];
   $('liveImg').removeAttribute('src');
-  $('liveBox').classList.remove('is-full');
+  $('liveBox').classList.remove('is-full', 'idle');
+  document.body.classList.remove('is-full');
   $('liveBox').hidden = true;
-  $('liveTools').hidden = true;
+  $('ctlDock').hidden = true;
   $('btnLive').textContent = 'Nyalakan';
   $('btnLiveFull').hidden = true;
   $('btnLiveExit').hidden = true;
+  live.full = false;
+  $('liveHint').hidden = false;
+  liveDock(false);
   liveFlag('off', 'mati');
   const ex = document.exitFullscreen || document.webkitExitFullscreen;
   if (ex && (document.fullscreenElement || document.webkitFullscreenElement)) {
@@ -1249,11 +1376,17 @@ function liveRetry() {
   live.fail += 1;
   if (live.fail > 4) {
     liveFlag('bad', 'terputus');
-    $('liveHint').textContent = 'Layar berhenti terkirim. Pastikan laptop masih menyala dan Paanz terbuka, lalu nyalakan ulang.';
+    liveMsg('layar berhenti', 'Layar berhenti terkirim. Pastikan laptop masih menyala dan Paanz terbuka, lalu nyalakan ulang.');
     return;
   }
   liveFlag('wait', 'sambung ulang ' + live.fail + '/4');
-  setTimeout(() => { if (live.want) $('liveImg').src = liveUrl(); }, 900 * live.fail);
+  setTimeout(() => { if (live.want) livePump(); }, 700 * live.fail);
+}
+
+/* Keterangan pendek di bingkai (tetap terlihat saat layar penuh) + penjelasan panjang di bawah kartu. */
+function liveMsg(short, long) {
+  $('liveStat').textContent = short;
+  $('liveHint').textContent = long;
 }
 
 /** Posisi jari → 0..1 pada gambar (gambar punya rect sendiri, jadi tidak ada ruang hitam terbalik). */
@@ -1278,6 +1411,15 @@ function liveCenterY() {
   return a.reduce((s, p) => s + p.y, 0) / a.length;
 }
 
+/* Kontrol satu-satunya: dipindah ke dalam bingkai saat layar penuh, kembali ke kartu saat keluar. */
+function liveDock(inBox) {
+  const dock = $('ctlDock');
+  const slot = $('ctlSlot');
+  if (!dock) return;
+  const host = inBox ? $('liveBox') : slot;
+  if (host && dock.parentNode !== host) host.append(dock);
+}
+
 function wireLive() {
   const img = $('liveImg');
   const box = $('liveBox');
@@ -1285,9 +1427,26 @@ function wireLive() {
   $('btnLive').addEventListener('click', () => (live.want ? liveStop() : liveStart()));
   const isLiveFull = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement)
     || box.classList.contains('is-full');
+  const wake = () => {
+    box.classList.remove('idle');
+    clearTimeout(live.idle);
+    if (live.full) live.idle = setTimeout(() => box.classList.add('idle'), 3200);
+  };
   const setLiveFull = (on) => {
+    live.full = on;
     $('btnLiveExit').hidden = !on;
-    $('liveHint').hidden = !on;
+    $('liveHint').hidden = on;
+    document.body.classList.toggle('is-full', on);
+    box.classList.toggle('idle', false);
+    liveDock(on);
+    clearTimeout(live.idle);
+    if (on) {
+      wake();
+      const lock = screen.orientation && screen.orientation.lock;
+      if (lock) Promise.resolve(lock.call(screen.orientation, 'landscape')).catch(() => { /* HP melarang */ });
+    } else if (screen.orientation && screen.orientation.unlock) {
+      try { screen.orientation.unlock(); } catch (_) { /* tidak mendukung */ }
+    }
   };
   const goFull = () => {
     const req = box.requestFullscreen || box.webkitRequestFullscreen;
@@ -1315,12 +1474,9 @@ function wireLive() {
   ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => setLiveFull(isLiveFull())));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isLiveFull()) outFull(); });
 
-  img.addEventListener('load', () => {
-    if (!live.on) return;
-    live.fail = 0;
-    liveFlag('on', 'live');
-  });
-  img.addEventListener('error', liveRetry);
+  img.addEventListener('error', () => { if (live.blob === '' && live.on) liveRetry(); });
+  box.addEventListener('pointerdown', wake, { passive: true });
+  box.addEventListener('touchstart', wake, { passive: true });
 
   img.addEventListener('pointerdown', (e) => {
     if (!live.on) return;
@@ -1414,12 +1570,82 @@ function wireLive() {
     if (e.key === 'Enter') { e.preventDefault(); sendInput({ t: 'key', combo: 'enter' }); typeGo(); }
   });
   $('btnLiveEnter').addEventListener('click', () => sendInput({ t: 'key', combo: 'enter' }));
-  $('btnLiveEsc').addEventListener('click', () => sendInput({ t: 'key', combo: 'esc' }));
-  $('btnLiveBack').addEventListener('click', () => sendInput({ t: 'key', combo: 'backspace' }));
+
+  /* ---- tuas analog: satu-satunya cara menggerakkan kursor ---- */
+  const stick = $('stick');
+  const knob = $('stickKnob');
+  const st = { on: false, id: 0, cx: 0, cy: 0, dx: 0, dy: 0, timer: 0, moved: 0 };
+  const REACH = 33;
+  const setKnob = (x, y) => { knob.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)'; };
+  const nudge = () => { if (st.on && (st.dx || st.dy)) sendInput({ t: 'nudge', dx: st.dx, dy: st.dy }); };
+  const stickMove = (e) => {
+    let vx = e.clientX - st.cx;
+    let vy = e.clientY - st.cy;
+    const len = Math.hypot(vx, vy);
+    if (len > REACH) { vx *= REACH / len; vy *= REACH / len; }
+    st.moved = Math.max(st.moved, len);
+    setKnob(vx, vy);
+    const k = Math.min(1, Math.hypot(vx, vy) / REACH);
+    const speed = 3 + Math.round(k * k * 34);
+    st.dx = Math.round((vx / REACH) * speed);
+    st.dy = Math.round((vy / REACH) * speed);
+  };
+  const stickOff = () => {
+    if (!st.on) return;
+    st.on = false;
+    clearInterval(st.timer);
+    setKnob(0, 0);
+    stick.classList.remove('is-on');
+  };
+  stick.addEventListener('pointerdown', (e) => {
+    if (!live.on) return;
+    e.preventDefault();
+    wake();
+    const r = stick.getBoundingClientRect();
+    st.on = true;
+    st.id = e.pointerId;
+    st.cx = r.left + r.width / 2;
+    st.cy = r.top + r.height / 2;
+    st.moved = 0;
+    stick.classList.add('is-on');
+    try { stick.setPointerCapture(e.pointerId); } catch (_) { /* sebagian browser menolak */ }
+    stickMove(e);
+    clearInterval(st.timer);
+    st.timer = setInterval(nudge, 42);
+  });
+  stick.addEventListener('pointermove', (e) => { if (st.on && e.pointerId === st.id) { wake(); stickMove(e); } });
+  // tuas yang dilepas tanpa digeser = klik kiri di tempat kursor (didengar sebelum tuas dilepas)
+  stick.addEventListener('pointerup', () => {
+    if (st.on && live.on && st.moved < 8) sendInput({ t: 'click', btn: 'left' });
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => stick.addEventListener(ev, stickOff));
+
+  const hold = (el, fn) => {
+    if (!el) return;
+    let t = 0;
+    const stop = () => clearInterval(t);
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      wake();
+      fn();
+      stop();
+      t = setInterval(fn, 300);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => el.addEventListener(ev, stop));
+  };
+  hold($('btnScrollUp'), () => sendInput({ t: 'wheel', dy: -0.5 }));
+  hold($('btnScrollDown'), () => sendInput({ t: 'wheel', dy: 0.5 }));
+  $('btnClickL').addEventListener('click', () => sendInput({ t: 'click', btn: 'left' }));
+  $('btnClickR').addEventListener('click', () => sendInput({ t: 'click', btn: 'right' }));
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      if (live.on) { $('liveImg').removeAttribute('src'); live.on = false; liveFlag('wait', 'jeda'); }
+      if (live.on) {
+        if (live.ab) { try { live.ab.abort(); } catch (_) { /* sudah putus */ } live.ab = null; }
+        live.on = false;
+        live.busy = false;
+        liveFlag('wait', 'jeda');
+      }
     } else if (live.want && !live.on) liveStart();
   });
 }
@@ -1688,24 +1914,18 @@ function wireSlider(c) {
 }
 
 function wirePad() {
-  const box = $('padKeys');
-  if (!box) return;
-  PAD.forEach(([label, combo]) => {
-    const c = el('button', 'pad-btn', label);
-    c.type = 'button';
-    c.title = 'tekan ' + combo;
-    c.addEventListener('click', () => {
-      if (conn && conn.url) sendInput({ t: 'key', combo });
-      else run('tekan ' + combo);
-    });
-    box.append(c);
-  });
-
   wireSlider(brightCtl);
   wireSlider(volCtl);
 
   const wake = $('btnWake');
   if (wake) wake.addEventListener('click', () => doWake());
+
+  const sleep = $('btnSleep');
+  if (sleep) sleep.addEventListener('click', () => run('tidurkan laptop'));
+  const shut = $('btnShut');
+  if (shut) shut.addEventListener('click', () => run('matikan laptop'));
+  const abort = $('btnAbort');
+  if (abort) abort.addEventListener('click', () => { showAbort(false); run('batal'); });
 
   const qSend = $('qsend');
   if (qSend) qSend.addEventListener('click', () => { setStatus('checking', 'mengirim antrean…'); queueFlush(); });
@@ -1754,15 +1974,6 @@ function setView(v, opts) {
   if (o.focus && view === 'ask') {
     const box = $('chatInput');
     if (box) setTimeout(() => { try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); } }, 140);
-  }
-}
-
-function gotoAsk() {
-  setView('ask', { focus: true });
-  const pane = $('paneAsk');
-  if (pane && pane.scrollIntoView && window.innerWidth >= 900) {
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    pane.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
   }
 }
 
@@ -1831,7 +2042,6 @@ function init() {
 
   $('noticeX').addEventListener('click', () => { $('notice').hidden = true; });
   $('btnRun').addEventListener('click', () => run($('input').value));
-  $('btnAsk').addEventListener('click', gotoAsk);
 
   const input = $('input');
   input.addEventListener('input', () => { onType(); $('fieldHint').textContent = ''; });
