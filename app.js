@@ -581,6 +581,87 @@ async function doWake() {
   }
 }
 
+/* ---------- layar kunci ----------
+   Sandi diketik oleh laptop sendiri (disimpan terenkripsi di sana), jadi tidak ada
+   satu karakter pun yang tersimpan di HP. Bila laptop mati, bangun dulu lewat WoL. */
+
+let unlockBusy = false;
+
+function syncLock(s) {
+  const b = $('btnUnlock');
+  if (b) b.classList.toggle('is-hint', Boolean(s && s.locked));
+  const del = $('btnPassDel');
+  if (del) del.hidden = !(s && s.hasPass);
+}
+
+async function doUnlock() {
+  if (unlockBusy) return;
+  if (!conn || !conn.url) {
+    notice('Belum tersambung ke laptop. Tempel kode pairing sekali di Pengaturan.', 'bad', true);
+    openSheet();
+    return;
+  }
+  const btn = $('btnUnlock');
+  const label = btn.textContent;
+  unlockBusy = true;
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  btn.textContent = 'Mengetik sandi…';
+  try {
+    const { data } = await laptop('/api/unlock', { method: 'POST', body: {}, timeout: 25000, retry: 0 });
+    notice(data.said || 'Laptop terbuka.', 'good', true);
+    btn.classList.remove('is-hint');
+    await fetchState();
+  } catch (err) {
+    const e = normalizeError(err);
+    const said = (e.data && (e.data.said || e.data.error)) || e.message || 'Laptop menolak perintah ini.';
+    if (e.kind === 'offline' || e.kind === 'net' || e.kind === 'timeout') {
+      notice('Laptop belum bisa dihubungi — tekan Bangunkan lebih dulu, tunggu sampai hidup, lalu Buka kunci.', 'bad', true);
+      wakeHint();
+    } else if (/belum disimpan/.test(said)) {
+      notice('Simpan sandinya sekali di Pengaturan, lalu tekan Buka kunci.', 'bad', true);
+      openSheet();
+      const i = $('passInput');
+      if (i) setTimeout(() => i.focus(), 350);
+    } else if (/asisten/.test(said)) {
+      notice(said + ' Ini butuh satu kali pemasangan di laptop (minta hak administrator).', 'bad', true);
+    } else {
+      notice(said, 'bad', true);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+    btn.textContent = label;
+    unlockBusy = false;
+  }
+}
+
+async function savePass(remove) {
+  const input = $('passInput');
+  const err = $('passErr');
+  const btn = $('btnPassSave');
+  err.hidden = true;
+  if (!remove && !input.value) { err.textContent = 'Isi sandinya dulu.'; err.hidden = false; return; }
+  btn.disabled = true;
+  btn.textContent = remove ? 'Menghapus…' : 'Menyimpan…';
+  try {
+    const { data } = await laptop('/api/pass', { method: 'POST', body: { p: remove ? '' : input.value }, timeout: 20000, retry: 0 });
+    input.value = '';
+    $('passNote').textContent = data.said || 'Tersimpan.';
+    $('btnPassDel').hidden = !data.hasPass;
+    notice(data.hasPass ? 'Sandi layar kunci tersimpan di laptop.' : 'Sandi dihapus dari laptop.', 'good', true);
+    await fetchState();
+    closeSheet();
+  } catch (e2) {
+    const e = normalizeError(e2);
+    err.textContent = (e.data && e.data.error) || e.message || 'Gagal menyimpan.';
+    err.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Simpan';
+  }
+}
+
 /* ---------- ngobrol (tab Tanya AI) ---------- */
 
 let chatLog = store.get(K.chat, []);
@@ -1161,6 +1242,7 @@ async function fetchState() {
   try {
     const { data } = await laptop('/api/state', { retry: 0 });
     laptopState = data;
+    syncLock(data);
     syncBright(data && data.brightness);
     syncVol(data && data.volume);
     if (data && data.live === false && live.want) {
@@ -1730,6 +1812,9 @@ function renderConnInfo() {
     rows.push(['Nama laptop', laptopState.hostname || conn.hostname || '—']);
     rows.push(['Suara di laptop', laptopState.stt ? 'aktif' : 'belum aktif — tetap bisa dicoba']);
     rows.push(['Aplikasi dikenali', (laptopState.apps != null ? laptopState.apps : apps.length) + ' nama']);
+    rows.push(['Layar', laptopState.locked ? 'terkunci — tekan Buka kunci'
+      : laptopState.assistant ? 'terbuka' : 'belum terdeteksi — asisten layar kunci belum dipasang']);
+    rows.push(['Sandi layar kunci', laptopState.hasPass ? 'tersimpan di laptop' : 'belum disimpan']);
   } else {
     rows.push(['Aplikasi dikenali', apps.length ? apps.length + ' nama' : 'belum dimuat']);
   }
@@ -1924,6 +2009,8 @@ function wirePad() {
   if (sleep) sleep.addEventListener('click', () => run('tidurkan laptop'));
   const shut = $('btnShut');
   if (shut) shut.addEventListener('click', () => run('matikan laptop'));
+  const unlock = $('btnUnlock');
+  if (unlock) unlock.addEventListener('click', () => doUnlock());
   const abort = $('btnAbort');
   if (abort) abort.addEventListener('click', () => { showAbort(false); run('batal'); });
 
@@ -1949,6 +2036,8 @@ function wireSheet() {
     $('btnRecheck').textContent = 'Cek ulang';
     notice(done.ok ? 'Laptop menjawab, token diterima.' : (done.why === 'auth' ? 'Token ditolak laptop.' : 'Laptop masih belum menjawab.'), done.ok ? 'good' : 'bad');
   });
+  $('btnPassSave').addEventListener('click', () => savePass(false));
+  $('btnPassDel').addEventListener('click', () => savePass(true));
   $('btnForget').addEventListener('click', () => { forget(); closeSheet(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('sheet').hidden) closeSheet();

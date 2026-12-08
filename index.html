@@ -218,6 +218,7 @@
             <button type="button" class="outline pwr" id="btnWake" title="Kirim paket Wake-on-LAN dari server">Bangunkan</button>
             <button type="button" class="outline pwr" id="btnSleep" title="Laptop tidur, masih bisa dibangunkan dari HP">Tidur</button>
             <button type="button" class="outline pwr danger" id="btnShut" title="Mati penuh, laptop harus dicolok listrik">Matikan</button>
+            <button type="button" class="outline pwr" id="btnUnlock" title="Laptop mengetik sendiri sandi yang tersimpan di mesinnya">Buka kunci</button>
           </div>
 
           <div class="pad-foot">
@@ -293,6 +294,17 @@
           <button type="button" class="linkish danger" id="btnForget">Lupakan laptop ini</button>
         </div>
       </div>
+
+      <div class="sep"><span>sandi layar kunci</span></div>
+
+      <label class="lbl" for="passInput">Sandi Windows laptop</label>
+      <div class="search-row">
+        <input type="password" id="passInput" spellcheck="false" autocomplete="off" placeholder="Sekali saja" />
+        <button type="button" class="outline" id="btnPassSave">Simpan</button>
+      </div>
+      <p class="tiny" id="passNote">Sandi digembok di laptop dan tidak pernah disimpan di HP atau server.</p>
+      <p class="err" id="passErr" hidden></p>
+      <button type="button" class="linkish danger" id="btnPassDel" hidden>Hapus sandi dari laptop</button>
     </div>
   </section>
 

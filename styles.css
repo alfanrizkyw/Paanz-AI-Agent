@@ -539,9 +539,11 @@ html[data-theme="light"] #input:focus { border-color: var(--accent); }
 .pad-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; }
 
 /* satu baris daya: tiga aksi listrik laptop, sejajar dan tidak kepotong */
-.pwr-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+/* empat tombol daya: dua kolom supaya label tidak pernah terpotong di lebar HP apa pun */
+.pwr-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
 .pwr { min-height: 38px; padding: 0 6px; font-size: 12.5px; text-align: center; }
 .pwr.danger { color: var(--danger); border-color: rgba(232, 163, 163, 0.35); }
+#btnUnlock.is-hint { border-color: var(--go); color: var(--go); animation: nudge 1.7s var(--ease) infinite; }
 
 .slider-row { align-items: center; margin-top: 12px; }
 .b-ico { display: inline-flex; align-items: center; justify-content: center; width: 17px; color: var(--dim); }
