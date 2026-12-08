@@ -299,6 +299,10 @@ function renderEntry(row, { q, said, source, action, target, ms, matches, kind, 
   }
   if (meta) row.append(el('div', 'entry-meta', meta));
 
+  /* Hitungan mati berjalan di laptop, jadi tombol batalkannya harus muncul begitu perintah daya
+     diterima — termasuk saat yang menekan adalah tombol Matikan (tanpa konfirmasi kedua). */
+  if (action === 'power' && (target === 'shutdown' || target === 'restart')) showAbort(true);
+
   if (confirm) {
     const wrap = el('div', 'chips confirm-row');
     const yes = el('button', 'chip yes', 'Ya, jalankan');
@@ -1286,7 +1290,7 @@ const pts = new Map();
    Gerak relatif dijumlahkan, gerak absolut ambil yang terbaru, ketukan/tikan tetap berurutan. */
 const inq = [];
 let inflight = false;
-const NUDGE_MAX = 120;   // batas yang diterima laptop per langkah
+const NUDGE_MAX = 400;   // batas yang diterima laptop per langkah
 
 function sendInput(ev) {
   if (!conn || !conn.url) return;
@@ -2147,8 +2151,10 @@ function wirePad() {
 
   const sleep = $('btnSleep');
   if (sleep) sleep.addEventListener('click', () => run('tidurkan laptop'));
+  /* Tombolnya sudah berupa tindakan sadar, jadi tidak perlu konfirmasi kedua lewat cip di bawah
+       kartu. Hitungan 15 detik + tombol "Batalkan hitungan" tetap ada sebagai rem. */
   const shut = $('btnShut');
-  if (shut) shut.addEventListener('click', () => run('matikan laptop'));
+  if (shut) shut.addEventListener('click', () => run('matikan laptop', null, true));
   const unlock = $('btnUnlock');
   if (unlock) unlock.addEventListener('click', () => doUnlock());
   const abort = $('btnAbort');
