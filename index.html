@@ -298,10 +298,10 @@
       <div class="sep"><span>sandi layar kunci</span></div>
 
       <label class="lbl" for="passInput">Sandi Windows laptop</label>
-      <div class="search-row">
-        <input type="password" id="passInput" spellcheck="false" autocomplete="off" placeholder="Sekali saja" />
-        <button type="button" class="outline" id="btnPassSave">Simpan</button>
-      </div>
+      <form class="search-row" id="passForm" autocomplete="off">
+        <input type="password" id="passInput" spellcheck="false" autocomplete="new-password" placeholder="Sekali saja" />
+        <button type="submit" class="outline" id="btnPassSave">Simpan</button>
+      </form>
       <p class="tiny" id="passNote">Sandi digembok di laptop dan tidak pernah disimpan di HP atau server.</p>
       <p class="err" id="passErr" hidden></p>
       <button type="button" class="linkish danger" id="btnPassDel" hidden>Hapus sandi dari laptop</button>

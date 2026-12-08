@@ -2036,7 +2036,7 @@ function wireSheet() {
     $('btnRecheck').textContent = 'Cek ulang';
     notice(done.ok ? 'Laptop menjawab, token diterima.' : (done.why === 'auth' ? 'Token ditolak laptop.' : 'Laptop masih belum menjawab.'), done.ok ? 'good' : 'bad');
   });
-  $('btnPassSave').addEventListener('click', () => savePass(false));
+  $('passForm').addEventListener('submit', (e) => { e.preventDefault(); savePass(false); });
   $('btnPassDel').addEventListener('click', () => savePass(true));
   $('btnForget').addEventListener('click', () => { forget(); closeSheet(); });
   document.addEventListener('keydown', (e) => {
