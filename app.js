@@ -53,7 +53,8 @@ const K = {
   view: 'paanz.web.view.v1',
   mic: 'paanz.web.mic.v1',
   click: 'paanz.web.click.v1',
-  unlockWant: 'paanz.web.unlockwant.v1'
+  unlockWant: 'paanz.web.unlockwant.v1',
+  wakeM: 'paanz.web.wakem.v1'
 };
 
 const TIMEOUT_MS = 8000;
@@ -594,6 +595,162 @@ async function doWake() {
   }
 }
 
+/* ---------- bangun otomatis ----------
+   Windows bisa menyalakan mesinnya sendiri dari jam (wake timer): tidak perlu kartu tambahan,
+   tidak perlu diatur di BIOS, tidak perlu paket Wake-on-LAN tembus router. Yang perlu hanya
+   durasinya dipilih sebelum laptop tidur atau mati, dan kabel daya terpasang. */
+
+const wake = { m: Number(store.get(K.wakeM)) || 0, at: '', keep: false, busy: false };
+
+const clockOf = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? ''
+    : String(d.getHours()).padStart(2, '0') + '.' + String(d.getMinutes()).padStart(2, '0');
+};
+
+const durText = (m) => (m >= 60 ? (m / 60) + ' jam' : m + ' menit');
+
+function paintWakeChips() {
+  const box = $('wakeChips');
+  if (!box) return;
+  box.querySelectorAll('.chip').forEach((c) => {
+    c.classList.toggle('pick', Number(c.dataset.m) === wake.m);
+  });
+}
+
+function wakeLabel() {
+  const note = $('wakeNote');
+  const keep = $('btnKeep');
+  if (keep) {
+    keep.textContent = 'Jaga tetap hidup: ' + (wake.keep ? 'nyala' : 'mati');
+    keep.classList.toggle('is-on', Boolean(wake.keep));
+  }
+  if (!note) return;
+  if (!conn || !conn.url) { note.textContent = 'Belum tersambung ke laptop.'; return; }
+  if (wake.at) {
+    note.textContent = 'Aktif — laptop menyala sendiri pukul ' + clockOf(wake.at) + '.';
+  } else if (wake.m) {
+    note.textContent = 'Terpilih ' + durText(wake.m) + '. Pasang sekarang supaya Tidur/Matikan bisa bangun sendiri.';
+  } else {
+    note.textContent = 'Mati — laptop tidak bangun sendiri.';
+  }
+}
+
+function syncWake(s) {
+  if (!s) return;
+  wake.at = s.wakeAt || '';
+  wake.keep = Boolean(s.keep);
+  paintWakeChips();
+  wakeLabel();
+}
+
+async function powerCall(body, failText) {
+  const { data } = await laptop('/api/power', { method: 'POST', body, timeout: 12000, retry: 0 });
+  if (typeof data.keep === 'boolean') wake.keep = data.keep;
+  wake.at = data.at || '';
+  paintWakeChips();
+  wakeLabel();
+  return data;
+}
+
+async function setWakeMinutes(m, quiet) {
+  wake.m = Math.max(0, Math.min(1440, Math.round(Number(m) || 0)));
+  store.set(K.wakeM, String(wake.m));
+  paintWakeChips();
+  wakeLabel();
+  if (!conn || !conn.url) {
+    if (!quiet) notice('Pilihan tersimpan di HP; jamnya dipasang begitu laptop tersambung.', 'info', true);
+    return;
+  }
+  if (wake.busy) return;
+  wake.busy = true;
+  try {
+    const d = await powerCall({ action: wake.m ? 'alarm' : 'cancel-alarm', m: wake.m });
+    if (!quiet) notice(d.said || 'Siap.', 'good', true);
+  } catch (err) {
+    const e = normalizeError(err);
+    wake.at = '';
+    wakeLabel();
+    if (e.status === 404) notice('Paanz di laptop belum tahu jam bangun — perbarui aplikasinya.', 'bad', true);
+    else if (!quiet) notice(failText || (e.data && (e.data.said || e.data.error)) || e.message || 'Jam bangun gagal dipasang.', 'bad', true);
+  } finally {
+    wake.busy = false;
+  }
+}
+
+async function toggleKeep() {
+  if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'bad'); return; }
+  const want = !wake.keep;
+  try {
+    const d = await powerCall({ action: 'keep', on: want });
+    notice(d.said || (d.keep ? 'Laptop ditahan tetap terjaga.' : 'Tahan terjaga dimatikan.'), 'good', true);
+  } catch (err) {
+    const e = normalizeError(err);
+    if (e.status === 404) notice('Paanz di laptop belum punya tahan terjaga — perbarui aplikasinya.', 'bad', true);
+    else notice((e.data && (e.data.said || e.data.error)) || e.message || 'Gagal.', 'bad', true);
+  }
+}
+
+/* Tidur/Matikan lewat jalur mesin (bukan perintah teks): jam bangun dipasang dulu, baru mesinnya
+   turun, jadi laptop yang tadinya "hilang" bisa kembali sendiri tanpa tombol daya. */
+async function doPower(action) {
+  if (!conn || !conn.url) { notice('Belum tersambung ke laptop.', 'bad'); return; }
+  const btn = $(action === 'off' ? 'btnShut' : 'btnSleep');
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.textContent = 'Menyiapkan…'; }
+  try {
+    if (wake.m) await powerCall({ action: 'alarm', m: wake.m }).catch(() => null);
+    if (action === 'sleep') {
+      const d = await powerCall({ action: 'sleep', m: 0 });
+      notice(d.said || 'Laptop tidur.', 'good', true);
+    } else {
+      /* Hitungan 15 detik + tombol batal tetap dipakai untuk mematikan: tidak bisa dibatalkan
+         lagi begitu mesinnya benar-benar mati. */
+      run('matikan laptop', null, true);
+      notice(wake.at ? 'Laptop mati, menyala sendiri pukul ' + clockOf(wake.at) + '.' : 'Hitungan mematikan dimulai.', 'info', true);
+    }
+  } catch (err) {
+    const e = normalizeError(err);
+    if (e.status === 404) run(action === 'off' ? 'matikan laptop' : 'tidurkan laptop', null, action === 'off');
+    else notice((e.data && (e.data.said || e.data.error)) || e.message || 'Laptop menolak perintah ini.', 'bad', true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); btn.textContent = label; }
+  }
+}
+
+function wireWake() {
+  const box = $('wakeChips');
+  if (box) box.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => setWakeMinutes(Number(c.dataset.m))));
+  const keep = $('btnKeep');
+  if (keep) keep.addEventListener('click', toggleKeep);
+  paintWakeChips();
+  wakeLabel();
+}
+
+/* Layar kunci hanya boleh diketik oleh program yang berjalan di dalam Windows (asisten Winlogon).
+   HP-nya yang membuka kotak izin Windows di laptop, jadi tidak ada skrip yang perlu dicari
+   atau perintah yang perlu diketik manual: satu kali tekan "Ya", selamanya selesai. */
+let assistantBusy = false;
+
+async function askAssistant() {
+  if (assistantBusy) return;
+  assistantBusy = true;
+  notice('Kotak izin Windows sudah dibuka di laptop — tekan "Ya". Sekali saja, selamanya.', 'info', true);
+  try {
+    const { data } = await laptop('/api/power', {
+      method: 'POST', body: { action: 'assistant' }, timeout: 30000, retry: 0,
+    });
+    notice(data.said || 'Asisten terpasang.', data.ok ? 'good' : 'bad', true);
+    if (data.ok) setTimeout(() => { fetchState(); doUnlock(); }, 2500);
+  } catch (err) {
+    const e = normalizeError(err);
+    if (e.status === 404) notice('Paanz di laptop belum bisa memasang asisten — perbarui aplikasinya.', 'bad', true);
+    else notice((e.data && (e.data.said || e.data.error)) || e.message || 'Pemasangan gagal.', 'bad', true);
+  } finally {
+    assistantBusy = false;
+  }
+}
+
 /* ---------- layar kunci ----------
    Sandi diketik oleh laptop sendiri (disimpan terenkripsi di sana), jadi tidak ada
    satu karakter pun yang tersimpan di HP. Bila laptop mati, bangun dulu lewat WoL. */
@@ -643,7 +800,7 @@ async function doUnlock() {
       const i = $('passInput');
       if (i) setTimeout(() => i.focus(), 350);
     } else if (/asisten/.test(said)) {
-      notice(said + ' Ini butuh satu kali pemasangan di laptop (minta hak administrator).', 'bad', true);
+      askAssistant();
     } else {
       notice(said, 'bad', true);
     }
@@ -1264,6 +1421,7 @@ async function fetchState() {
     syncLock(data);
     syncBright(data && data.brightness);
     syncVol(data && data.volume);
+    syncWake(data);
     if (data && data.live === false && live.want) {
       liveStop();
       liveFlag('off', 'mati');
@@ -1294,7 +1452,7 @@ const live = {
   want: false, on: false, fail: 0, hold: 0, drag: false, pinch: false,
   lastMove: 0, lastTap: 0, lastAt: null, tapAt: null, scrollBase: 0,
   ab: null, blob: '', busy: false, at: [], idle: 0, full: false,
-  fps: 9, w: 1024, q: 48, tuneAt: 0, stall: 0,
+  fps: 9, w: 1024, q: 48, tuneAt: 0, stall: 0, watch: 0, got: 0,
 };
 const pts = new Map();
 
@@ -1448,6 +1606,7 @@ function markFrame() {
   if (!live.on) return;
   live.fail = 0;
   const now = Date.now();
+  live.got = now;
   /* Laptop berhenti melaporkan kursor (helper lama atau kursor di luar layar): hapus tandanya
      daripada tertinggal di tempat yang salah. */
   if (echo.at && now - echo.at > 8000) { echo.at = 0; echo.x = -1; }
@@ -1483,7 +1642,7 @@ function tuneLive(gap) {
   /* Hanya bingkai yang benar-benar berhenti yang berhak menyambung ulang. Melambat dilawan dengan
      gambar yang lebih kecil, bukan dengan memutus aliran. */
   live.stall = gap > 2600 ? live.stall + 1 : 0;
-  if (live.stall >= 2) { live.stall = 0; restartLive(); return; }
+  if (live.stall >= 2) { live.stall = 0; restartLive(true); return; }
   if (Date.now() - live.tuneAt < 5000) return;
   const before = live.fps + '/' + live.w + '/' + live.q;
   if (gap > 900 && live.w > 780) live.w = 780;
@@ -1495,15 +1654,31 @@ function tuneLive(gap) {
   if (live.fps + '/' + live.w + '/' + live.q !== before) applyLive();
 }
 
-function restartLive() {
+function restartLive(quiet) {
   if (!live.want) return;
   if (live.ab) { try { live.ab.abort(); } catch (_) { /* sudah putus */ } live.ab = null; }
   live.at = [];
   live.busy = false;
   live.fail = 0;
   live.tuneAt = Date.now();   // jangan langsung menilai ulang aliran yang baru saja disambung
-  liveFlag('wait', 'menyesuaikan');
+  /* quiet = sambung ulang diam-diam: bingkai terakhir tetap tertampil dan tulisan "live" tidak
+     berubah, jadi pengguna tidak pernah melihat layar putus sebelum ia memutuskannya sendiri. */
+  if (!quiet) liveFlag('wait', 'menyesuaikan');
   livePump();
+}
+
+/* Penjaga aliran: laptop berhenti mengirim bingkai (tidur, helper mati, jaringan macet) tidak boleh
+   terlihat sebagai layar yang berhenti. Bila tujuh detik tanpa satu bingkai pun, HP menyambung
+   ulang sendiri sambil menahan gambar terakhir. */
+function liveWatch(on) {
+  clearInterval(live.watch);
+  live.watch = 0;
+  if (!on) return;
+  live.watch = setInterval(() => {
+    if (!live.want) { clearInterval(live.watch); live.watch = 0; return; }
+    if (!live.got) return;
+    if (Date.now() - live.got > 7000) { live.got = Date.now(); restartLive(true); }
+  }, 2500);
 }
 
 let liveGen = 0;
@@ -1632,13 +1807,12 @@ function liveStop() {
 function liveRetry() {
   if (!live.want) return;
   live.fail += 1;
-  if (live.fail > 4) {
-    liveFlag('bad', 'terputus');
-    liveMsg('layar berhenti', 'Layar berhenti terkirim. Pastikan laptop masih menyala dan Paanz terbuka, lalu nyalakan ulang.');
-    return;
-  }
-  liveFlag('wait', 'sambung ulang ' + live.fail + '/4');
-  setTimeout(() => { if (live.want) livePump(); }, 700 * live.fail);
+  /* Tidak ada lagi "layar berhenti": selama tombol layar belum dimatikan, HP terus mencoba,
+     cuma jeda antar upaya yang membesar sampai 6 detik. Gambar terakhir tetap tertampil. */
+  const wait = Math.min(6000, 700 * live.fail);
+  liveFlag(live.fail > 3 ? 'wait' : 'wait', live.fail > 3 ? 'mencoba lagi' : 'sambung ulang');
+  if (live.fail === 6) liveMsg('laptop sulit dijangkau', 'Laptop sulit dijangkau — mungkin sedang tidur. Layar tetap dicoba terus; tekan Bangunkan untuk menyahidupkan.');
+  setTimeout(() => { if (live.want) livePump(); }, wait);
 }
 
 /* Keterangan pendek di bingkai (tetap terlihat saat layar penuh) + penjelasan panjang di bawah kartu. */
@@ -1963,15 +2137,21 @@ function wireLive() {
   hold($('btnScrollUp'), () => sendInput({ t: 'wheel', dy: -0.5 }));
   hold($('btnScrollDown'), () => sendInput({ t: 'wheel', dy: 0.5 }));
 
+  /* Layar HP mati atau berpindah aplikasi bukan perintah memutus. Dulu aliran dibuang di sini,
+     jadi HP yang kembali dari latar belakang menampilkan layar yang seolah putus sendiri.
+     Sekarang aliran dibiarkan hidup dan hanya diperkecil; bila browser sempat membekukan tab,
+     penjaga aliran yang menyambung ulang dalam diam. */
   document.addEventListener('visibilitychange', () => {
+    if (!live.want) return;
     if (document.hidden) {
-      if (live.on) {
-        if (live.ab) { try { live.ab.abort(); } catch (_) { /* sudah putus */ } live.ab = null; }
-        live.on = false;
-        live.busy = false;
-        liveFlag('wait', 'jeda');
-      }
-    } else if (live.want && !live.on) liveStart();
+      live.tuneAt = Date.now();
+      laptop('/api/live/opt', {
+        method: 'POST', body: { fps: 2, w: 640, q: 30 }, timeout: 2500, retry: 0,
+      }).catch(() => { /* laptop sedang tidak merespons: aliran tetap dipertahankan */ });
+      return;
+    }
+    applyLive();
+    if (!live.on || Date.now() - live.got > 4000) restartLive(true);
   });
 }
 
@@ -2295,16 +2475,17 @@ function wireSlider(c) {
 function wirePad() {
   wireSlider(brightCtl);
   wireSlider(volCtl);
+  wireWake();
 
   const wake = $('btnWake');
   if (wake) wake.addEventListener('click', () => doWake());
 
   const sleep = $('btnSleep');
-  if (sleep) sleep.addEventListener('click', () => run('tidurkan laptop'));
+  if (sleep) sleep.addEventListener('click', () => doPower('sleep'));
   /* Tombolnya sudah berupa tindakan sadar, jadi tidak perlu konfirmasi kedua lewat cip di bawah
        kartu. Hitungan 15 detik + tombol "Batalkan hitungan" tetap ada sebagai rem. */
   const shut = $('btnShut');
-  if (shut) shut.addEventListener('click', () => run('matikan laptop', null, true));
+  if (shut) shut.addEventListener('click', () => doPower('off'));
   const unlock = $('btnUnlock');
   if (unlock) unlock.addEventListener('click', () => doUnlock());
   const abort = $('btnAbort');
@@ -2410,7 +2591,35 @@ function wireTheme() {
 
 /* ---------- init ---------- */
 
+/* ---------- penjaga versi ----------
+   Perbaikan yang sudah naik ke server tidak ada gunanya kalau HP masih menjalankan berkas lama.
+   Cap waktu app.js dibandingkan sekali saat buka dan setiap kali tab kembali ke depan; kalau
+   bedakan, halaman memuat ulang sendiri. Saat layar live sedang jalan, HP hanya memberi tahu,
+   supaya tidak ada sambungan yang diputus atas nama pembaruan. */
+
+const BUILD_KEY = 'paanz.web.build.v1';
+let buildAt = 0;
+
+function checkBuild(force) {
+  const now = Date.now();
+  if (!force && now - buildAt < 60000) return;
+  buildAt = now;
+  fetch('app.js?cek=' + now, { method: 'HEAD', cache: 'no-store' })
+    .then((r) => r.headers.get('etag') || r.headers.get('last-modified') || '')
+    .then((tag) => {
+      if (!tag) return;
+      const seen = store.get(BUILD_KEY);
+      if (!seen) { store.set(BUILD_KEY, tag); return; }
+      if (seen === tag) return;
+      store.set(BUILD_KEY, tag);
+      if (live.want) notice('Versi Paanz baru sudah tersedia — tutup lalu buka lagi halamannya.', 'info', true);
+      else location.reload();
+    })
+    .catch(() => { /* tidak ada jaringan: biarkan yang sedang jalan tetap dipakai */ });
+}
+
 function init() {
+  checkBuild(true);
   wireTheme();
   wireTabs();
   wirePad();
@@ -2458,12 +2667,16 @@ function init() {
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && conn && conn.url && Date.now() - lastGoodAt > PING_EVERY) ping({ quiet: true });
+    if (!document.hidden) {
+      checkBuild();
+      if (conn && conn.url && Date.now() - lastGoodAt > PING_EVERY) ping({ quiet: true });
+    }
     if (document.hidden && voice.active) stopVoice();
   });
 
   window.addEventListener('pagehide', () => {
-    if (live.want) liveStop();
+    /* Layar sengaja tidak dihentikan di sini: Chrome di HP mengirim pagehide hanya karena tab
+       dipindah ke latar, lalu tab itu dihidupkan lagi — yang terlihat sebagai layar putus. */
     if (voice.active) {
       try { voice.mr && voice.mr.stop(); } catch (_) {}
       try { voice.sr && voice.sr.abort(); } catch (_) {}

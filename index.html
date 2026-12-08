@@ -216,10 +216,25 @@
           </div>
 
           <div class="pad-row pwr-row">
-            <button type="button" class="outline pwr" id="btnWake" title="Kirim paket Wake-on-LAN dari server">Bangunkan</button>
-            <button type="button" class="outline pwr" id="btnSleep" title="Laptop tidur, masih bisa dibangunkan dari HP">Tidur</button>
-            <button type="button" class="outline pwr danger" id="btnShut" title="Mati penuh, laptop harus dicolok listrik">Matikan</button>
+            <button type="button" class="outline pwr" id="btnWake" title="Kirim paket Wake-on-LAN dari server; coba juga cari alamat laptop">Bangunkan</button>
+            <button type="button" class="outline pwr" id="btnSleep" title="Tidur, lalu menyala sendiri sesuai jam Bangun otomatis">Tidur</button>
+            <button type="button" class="outline pwr danger" id="btnShut" title="Mati penuh; dengan jam Bangun otomatis ia menyala sendiri, biarkan dicolok listrik">Matikan</button>
             <button type="button" class="outline pwr" id="btnUnlock" title="Laptop mengetik sendiri sandi yang tersimpan di mesinnya">Buka kunci</button>
+          </div>
+
+          <!-- Bangun sendiri: laptop menyalakan dirinya dari jam Windows, tanpa perangkat atau pengaturan manual. -->
+          <div class="wakeline">
+            <span class="tiny wakettl">Bangun otomatis</span>
+            <div class="chips" id="wakeChips">
+              <button type="button" class="chip" data-m="30">30 mnt</button>
+              <button type="button" class="chip" data-m="60">1 j</button>
+              <button type="button" class="chip" data-m="120">2 j</button>
+              <button type="button" class="chip" data-m="240">4 j</button>
+              <button type="button" class="chip" data-m="480">8 j</button>
+              <button type="button" class="chip" data-m="0">mati</button>
+            </div>
+            <p class="tiny" id="wakeNote">Belum tersambung ke laptop.</p>
+            <button type="button" class="linkish" id="btnKeep">Jaga tetap hidup: —</button>
           </div>
 
           <div class="pad-foot">

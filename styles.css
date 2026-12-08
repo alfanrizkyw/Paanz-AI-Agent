@@ -541,6 +541,17 @@ html[data-theme="light"] #input:focus { border-color: var(--accent); }
 /* satu baris daya: tiga aksi listrik laptop, sejajar dan tidak kepotong */
 /* empat tombol daya: dua kolom supaya label tidak pernah terpotong di lebar HP apa pun */
 .pwr-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+
+/* baris bangun otomatis: satu deret cip yang bisa digeser, keterangan di bawahnya */
+.wakeline { margin-top: 10px; }
+.wakeline .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.wakeline .chips::-webkit-scrollbar { display: none; }
+.wakeline .chip { flex: 0 0 auto; }
+.wakettl { display: block; margin: 0 0 6px; letter-spacing: .02em; text-transform: uppercase; font-size: 11px; }
+.wakeline #wakeNote { margin: 7px 0 0; }
+.wakeline #btnKeep { margin-top: 4px; padding: 0; }
+#btnKeep.is-on { color: var(--accent); }
+#btnKeep.is-on::before { content: "● "; }
 .pwr { min-height: 38px; padding: 0 6px; font-size: 12.5px; text-align: center; }
 .pwr.danger { color: var(--danger); border-color: rgba(232, 163, 163, 0.35); }
 #btnUnlock.is-hint { border-color: var(--go); color: var(--go); animation: nudge 1.7s var(--ease) infinite; }
