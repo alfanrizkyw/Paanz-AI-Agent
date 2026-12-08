@@ -1057,6 +1057,23 @@ body.is-full { overflow: hidden; }
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+/* Tanda posisi kursor: digerakkan HP seketika saat tuas digeser, dikoreksi tiap bingkai oleh
+   angka asli laptop. Tidak menerima sentuhan, jadi tidak pernah merebut ketukan di layar. */
+.curEcho {
+  position: fixed;
+  z-index: 24;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--accent) 0 3px, rgba(0, 0, 0, 0) 4px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 12px rgba(229, 181, 102, 0.35);
+  pointer-events: none;
+  opacity: 0.92;
+  transition: opacity 160ms linear;
+}
+.curEcho[hidden] { display: none; }
 .live-flag[data-state="on"] { color: var(--accent); border-color: var(--accent-soft); background: var(--go-bg); }
 .live-flag[data-state="wait"] { color: var(--warn); border-color: rgba(229, 181, 102, 0.4); }
 .live-flag[data-state="bad"] { color: var(--danger); border-color: rgba(232, 163, 163, 0.4); }

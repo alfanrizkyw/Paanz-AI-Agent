@@ -52,7 +52,8 @@ const K = {
   chat: 'paanz.web.chat.v1',
   view: 'paanz.web.view.v1',
   mic: 'paanz.web.mic.v1',
-  click: 'paanz.web.click.v1'
+  click: 'paanz.web.click.v1',
+  unlockWant: 'paanz.web.unlockwant.v1'
 };
 
 const TIMEOUT_MS = 8000;
@@ -145,6 +146,13 @@ async function ping({ quiet = false } = {}) {
     conn = { ...conn, lastMs: ms, version: data && data.version, hostname: data && data.hostname };
     if (wasDown) fetchState();
     if (wasDown && offlineQueue.length) setTimeout(queueFlush, 400);
+    /* Buka kunci yang diminta ketika laptopnya masih tidur/mati tidak hilang: dijalankan begitu
+       laptopnya muncul. Jeda sebentar supaya sambungan dan layar kunci sempat siap menerima tikikan. */
+    if (wasDown && store.get(K.unlockWant)) {
+      store.del(K.unlockWant);
+      notice('Laptop hidup lagi — membuka kunci sesuai permintaan tadi.', 'info', true);
+      setTimeout(() => doUnlock(), 1200);
+    }
     return true;
   } catch (err) {
     const e = normalizeError(err);
@@ -614,15 +622,21 @@ async function doUnlock() {
   btn.textContent = 'Mengetik sandi…';
   try {
     const { data } = await laptop('/api/unlock', { method: 'POST', body: {}, timeout: 25000, retry: 0 });
+    store.del(K.unlockWant);
     notice(data.said || 'Laptop terbuka.', 'good', true);
     btn.classList.remove('is-hint');
     await fetchState();
   } catch (err) {
     const e = normalizeError(err);
     const said = (e.data && (e.data.said || e.data.error)) || e.message || 'Laptop menolak perintah ini.';
-    if (e.kind === 'offline' || e.kind === 'net' || e.kind === 'timeout') {
-      notice('Laptop belum bisa dihubungi — tekan Bangunkan lebih dulu, tunggu sampai hidup, lalu Buka kunci.', 'bad', true);
+    const pergi = e.kind === 'offline' || e.kind === 'net' || e.kind === 'timeout';
+    /* Kalau laptopnya yang menolak (asisten belum terpasang, sandi belum disimpan), permintaan
+       tadi tidak boleh mengulang sendiri tiap kali laptop terlihat hidup. */
+    if (!pergi) store.del(K.unlockWant);
+    if (pergi) {
+      store.set(K.unlockWant, '1');
       wakeHint();
+      notice('Laptopnya sedang tidur atau mati. Permintaan buka kunci disimpan: jalan sendiri begitu laptop hidup. Tekan Bangunkan untuk menyahidupkan sekarang.', 'bad', true);
     } else if (/belum disimpan/.test(said)) {
       notice('Simpan sandinya sekali di Pengaturan, lalu tekan Buka kunci.', 'bad', true);
       openSheet();
@@ -1280,9 +1294,69 @@ const live = {
   want: false, on: false, fail: 0, hold: 0, drag: false, pinch: false,
   lastMove: 0, lastTap: 0, lastAt: null, tapAt: null, scrollBase: 0,
   ab: null, blob: '', busy: false, at: [], idle: 0, full: false,
-  fps: 6, w: 1280, q: 52, tuneAt: 0, stall: 0,
+  fps: 9, w: 1024, q: 48, tuneAt: 0, stall: 0,
 };
 const pts = new Map();
+
+/* ---------- gema kursor ----------
+   Bingkai JPEG baru terlihat di HP sekitar setengah detik sesudah laptop mengambilnya, jadi
+   kursor yang hanya ikut bingkai pasti terasa telat. Tanda kursor di HP digerakkan seketika oleh
+   gerakan yang baru dikirim, lalu tiap bingkai mengoreksinya dengan posisi asli dari laptop. */
+const echo = { x: -1, y: -1, sw: 0, sh: 0, at: 0, box: null };
+
+function echoEl() {
+  if (echo.box && echo.box.isConnected) return echo.box;
+  const host = $('liveBox');
+  if (!host) return null;
+  const d = document.createElement('div');
+  d.className = 'curEcho';
+  d.hidden = true;
+  host.appendChild(d);
+  echo.box = d;
+  return d;
+}
+
+/* Posisi dalam piksel layar asli → piksel di layar HP. Rect gambar dibaca ulang tiap kali tanda ini
+   digambar (sekitar 8 kali per detik), jadi tetap benar saat berpindah ke layar penuh. */
+function echoPaint() {
+  const d = echoEl();
+  if (!d) return;
+  if (!(echo.sw > 0 && echo.sh > 0) || echo.x < 0 || echo.y < 0 || !live.on) { d.hidden = true; return; }
+  const r = $('liveImg').getBoundingClientRect();
+  if (!r.width || !r.height) { d.hidden = true; return; }
+  const fx = Math.min(1, Math.max(0, echo.x / echo.sw));
+  const fy = Math.min(1, Math.max(0, echo.y / echo.sh));
+  d.style.left = Math.round(r.left + fx * r.width) + 'px';
+  d.style.top = Math.round(r.top + fy * r.height) + 'px';
+  d.hidden = false;
+}
+
+function echoAnchor(cur, screen) {
+  if (screen && screen[0] > 0 && screen[1] > 0) { echo.sw = screen[0]; echo.sh = screen[1]; }
+  if (cur) { echo.x = cur[0]; echo.y = cur[1]; echo.at = Date.now(); }
+  echoPaint();
+}
+
+function echoMove(dx, dy) {
+  if (!(echo.sw > 0)) return;
+  if (echo.x < 0) { echo.x = echo.sw / 2; echo.y = echo.sh / 2; }
+  echo.x = Math.min(echo.sw - 1, Math.max(0, echo.x + dx));
+  echo.y = Math.min(echo.sh - 1, Math.max(0, echo.y + dy));
+  echo.at = Date.now();
+  echoPaint();
+}
+
+function echoTo(fx, fy) {
+  if (!(echo.sw > 0)) return;
+  echo.x = Math.min(echo.sw - 1, Math.max(0, fx * echo.sw));
+  echo.y = Math.min(echo.sh - 1, Math.max(0, fy * echo.sh));
+  echo.at = Date.now();
+  echoPaint();
+}
+
+function echoHide() {
+  if (echo.box) echo.box.hidden = true;
+}
 
 /* ---------- jalur kendali ----------
    Satu permintaan boleh terbang, sisanya ditumpuk jadi satu. Antrean yang memanjang adalah
@@ -1294,6 +1368,9 @@ const NUDGE_MAX = 400;   // batas yang diterima laptop per langkah
 
 function sendInput(ev) {
   if (!conn || !conn.url) return;
+  /* Gema lebih dulu, antrean kemudian: tanda kursor tidak boleh menunggu jaringan. */
+  if (ev.t === 'nudge') echoMove(ev.dx, ev.dy);
+  else if (ev.t === 'move' || ev.t === 'click') { if (typeof ev.x === 'number' && typeof ev.y === 'number') echoTo(ev.x, ev.y); }
   const last = inq[inq.length - 1];
   if (last && last.t === ev.t && ev.t === 'nudge') { last.dx += ev.dx; last.dy += ev.dy; }
   else if (last && last.t === ev.t && ev.t === 'move') inq[inq.length - 1] = ev;
@@ -1371,6 +1448,10 @@ function markFrame() {
   if (!live.on) return;
   live.fail = 0;
   const now = Date.now();
+  /* Laptop berhenti melaporkan kursor (helper lama atau kursor di luar layar): hapus tandanya
+     daripada tertinggal di tempat yang salah. */
+  if (echo.at && now - echo.at > 8000) { echo.at = 0; echo.x = -1; }
+  echoPaint();
   live.at.push(now);
   if (live.at.length > 8) live.at.shift();
   liveFlag('on', 'live');
@@ -1383,25 +1464,35 @@ function markFrame() {
   }
 }
 
-/* Jarak jauh membuat uplink lebih lambat daripada laptop menghasilkan bingkai. Laptop sudah
-   membuang bingkai saat pipanya penuh; di sini mutu diturunkan supaya pipa tidak pernah penuh,
-   dan dinaikkan lagi begitu ada ruang. Perubahan mutu menyambung ulang aliran (parameter ada di
-   URL), jadi dijeda 12 detik agar tidak bernyanyi. */
+/* Jarak jauh membuat uplink lebih lambat daripada laptop menghasilkan bingkai, jadi mutu diturunkan
+   supaya pipa tidak pernah penuh — dan dinaikkan lagi begitu ada ruang. Angka baru dikirim ke laptop
+   untuk dipakai pada bingkai berikutnya; aliran TIDAK disambung ulang, karena sambung ulang itulah
+   yang dulu tampak sebagai layar yang putus sendiri. */
+function applyLive() {
+  if (!live.want) return;
+  live.tuneAt = Date.now();
+  laptop('/api/live/opt', {
+    method: 'POST', body: { fps: live.fps, w: live.w, q: live.q }, timeout: 2500, retry: 0,
+  }).catch((e) => {
+    // Laptop lama belum punya jalur ini: masih bisa, lewat sambung ulang.
+    if (e && e.status === 404) restartLive();
+  });
+}
+
 function tuneLive(gap) {
-  live.stall = gap > 1600 ? live.stall + 1 : 0;
-  if (live.stall >= 3) { live.stall = 0; restartLive(); return; }
-  const now = Date.now();
-  if (now - live.tuneAt < 12000) return;
+  /* Hanya bingkai yang benar-benar berhenti yang berhak menyambung ulang. Melambat dilawan dengan
+     gambar yang lebih kecil, bukan dengan memutus aliran. */
+  live.stall = gap > 2600 ? live.stall + 1 : 0;
+  if (live.stall >= 2) { live.stall = 0; restartLive(); return; }
+  if (Date.now() - live.tuneAt < 5000) return;
   const before = live.fps + '/' + live.w + '/' + live.q;
-  if (gap > 700 && live.w > 900) live.w = 900;
-  else if (gap > 420 && live.q > 32) live.q -= 10;
-  else if (gap > 300 && live.fps > 4) live.fps = 4;
-  else if (gap < 210 && live.q < 58) live.q += 5;
-  else if (gap < 150 && live.fps < 8) live.fps = 8;
-  if (live.fps + '/' + live.w + '/' + live.q !== before) {
-    live.tuneAt = now;
-    restartLive();
-  }
+  if (gap > 900 && live.w > 780) live.w = 780;
+  else if (gap > 620 && live.q > 34) live.q -= 6;
+  else if (gap > 430 && live.fps > 6) live.fps = 6;
+  else if (gap < 250 && live.q < 54) live.q += 4;
+  else if (gap < 210 && live.w < 1180) live.w = 1180;
+  else if (gap < 180 && live.fps < 12) live.fps = 12;
+  if (live.fps + '/' + live.w + '/' + live.q !== before) applyLive();
 }
 
 function restartLive() {
@@ -1410,6 +1501,7 @@ function restartLive() {
   live.at = [];
   live.busy = false;
   live.fail = 0;
+  live.tuneAt = Date.now();   // jangan langsung menilai ulang aliran yang baru saja disambung
   liveFlag('wait', 'menyesuaikan');
   livePump();
 }
@@ -1445,8 +1537,14 @@ async function livePump() {
       for (;;) {
         const h = findSeq(buf, CRLFCRLF, 0);
         if (h < 0) break;
-        const m = /content-length:\s*(\d+)/i.exec(dec.decode(buf.subarray(0, h)));
+        const hdr = dec.decode(buf.subarray(0, h));
+        const m = /content-length:\s*(\d+)/i.exec(hdr);
         if (!m) { buf = buf.subarray(h + 2); continue; }
+        const cm = /x-cur:\s*(-?\d+)\s*,\s*(-?\d+)/i.exec(hdr);
+        const sm = /x-screen:\s*(\d+)\s*,\s*(\d+)/i.exec(hdr);
+        if (cm || sm) {
+          echoAnchor(cm ? [Number(cm[1]), Number(cm[2])] : null, sm ? [Number(sm[1]), Number(sm[2])] : null);
+        }
         const start = h + 4;
         const end = start + Number(m[1]);
         if (buf.length < end + 2) break;
@@ -1503,6 +1601,7 @@ function liveStart() {
 
 function liveStop() {
   live.want = false;
+  echoHide();
   if (!live.on) return;
   live.on = false;
   pts.clear();
@@ -2105,41 +2204,92 @@ function wireVoiceButton() {
 }
 
 
-/* Slider kecerahan & volume: angka dari laptop mengisi posisi slider, hasil geseran
-   dikirim jadi perintah. "touch" membungkam sinkronisasi 4 detik supaya jarum tidak
-   melompat ketika balasan laptop datang di tengah geseran jari. */
-const brightCtl = { rng: 'brightRange', val: 'brightVal', prefix: 'kecerahan', min: 1, sent: -1, touch: 0 };
-const volCtl = { rng: 'volRange', val: 'volVal', prefix: 'volume', min: 0, sent: -1, touch: 0 };
+/* Slider kecerahan & volume lewat jalur khusus /api/level, bukan lewat perintah teks. Hanya satu
+   permintaan boleh terbang: nilai-nilai yang muncul selama jari masih bergeser diringkas jadi yang
+   terbaru, jadi laptop tidak pernah tertinggal dari tangan. Angka pada kartu selalu hasil baca ulang
+   laptop, bukan harapan HP. */
+const brightCtl = { rng: 'brightRange', val: 'brightVal', key: 'bright', name: 'kecerahan', min: 1, real: -1, pend: -1, busy: false, drag: false };
+const volCtl = { rng: 'volRange', val: 'volVal', key: 'vol', name: 'volume', min: 0, real: -1, pend: -1, busy: false, drag: false };
 
-function syncSlider(c, level, force) {
+function paintSlider(c, v) {
   const rng = $(c.rng);
   if (!rng) return;
-  const v = Number(level);
-  if (!(v >= c.min && v <= 100)) { $(c.val).textContent = '—'; c.sent = -1; return; }
-  if (!force && Date.now() - c.touch < 4000) return;
-  rng.value = String(v);
-  $(c.val).textContent = v + '%';
-  c.sent = v;
+  if (v >= c.min && v <= 100) {
+    rng.value = String(v);
+    $(c.val).textContent = v + '%';
+  } else {
+    $(c.val).textContent = '—';
+  }
+}
+
+/* force = balasan dari perintah teks/suara: jarum ikut kenyataan walau jari masih menempel. */
+function syncSlider(c, level, force) {
+  const v = Math.round(Number(level));
+  if (!(v >= c.min && v <= 100)) {
+    if (!c.drag && !c.busy && c.pend < 0) { c.real = -1; paintSlider(c, -1); }
+    return;
+  }
+  c.real = v;
+  if (c.pend >= 0 || c.busy) return;
+  if (c.drag && !force) return;
+  paintSlider(c, v);
 }
 
 const syncBright = (level, force) => syncSlider(brightCtl, level, force);
 const syncVol = (level, force) => syncSlider(volCtl, level, force);
 
+function pushLevel(c, v) {
+  if (c.pend === v) return;
+  if (c.pend < 0 && !c.busy && c.real === v) return;   // sudah persis begitu, jangan kirim angin-anginan
+  c.pend = v;
+  pumpLevel(c);
+}
+
+function pumpLevel(c) {
+  if (c.busy || !(c.pend >= 0)) return;
+  const v = c.pend;
+  c.pend = -1;
+  c.busy = true;
+  laptop('/api/level?k=' + c.key + '&v=' + v, { timeout: 2600, retry: 0 })
+    .then(({ data }) => {
+      const got = Math.round(Number(data && data.level));
+      if (got >= c.min && got <= 100) c.real = got;
+      /* Kalau sudah tidak ada nilai lain di antrean, jarum menempel ke angka laptop. Kalau ada,
+         biarkan jari yang memimpin sampai permintaan terakhir menjawab. */
+      if (c.pend < 0) paintSlider(c, c.real);
+    })
+    .catch(() => {
+      notice('Laptop tidak merespons ' + c.name + '. Slider kembali ke angka terakhir yang benar.', 'bad');
+      paintSlider(c, c.real);
+    })
+    .finally(() => {
+      c.busy = false;
+      pumpLevel(c);
+    });
+}
+
 function wireSlider(c) {
   const rng = $(c.rng);
   if (!rng) return;
-  rng.addEventListener('input', () => {
-    $(c.val).textContent = rng.value + '%';
-    c.touch = Date.now();
-  });
-  const push = () => {
+  rng.addEventListener('pointerdown', () => { c.drag = true; });
+  const lift = () => {
+    c.drag = false;
     const v = Number(rng.value);
-    if (v === c.sent) return;
-    c.sent = v;
-    run(c.prefix + ' ' + v);
+    if (v >= c.min && v <= 100) pushLevel(c, v);
   };
-  rng.addEventListener('change', push);
-  rng.addEventListener('pointerup', push);
+  rng.addEventListener('pointerup', lift);
+  rng.addEventListener('pointercancel', () => { c.drag = false; });
+  rng.addEventListener('lostpointercapture', lift);
+  rng.addEventListener('input', () => {
+    const v = Number(rng.value);
+    $(c.val).textContent = v + '%';
+    pushLevel(c, v);
+  });
+  rng.addEventListener('change', () => {
+    if (c.drag) return;
+    pushLevel(c, Number(rng.value));
+  });
+  rng.addEventListener('keydown', () => { c.drag = false; });
 }
 
 function wirePad() {
