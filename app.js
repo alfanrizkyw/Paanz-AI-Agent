@@ -730,6 +730,25 @@ function wireWake() {
 /* Layar kunci hanya boleh diketik oleh program yang berjalan di dalam Windows (asisten Winlogon).
    HP-nya yang membuka kotak izin Windows di laptop, jadi tidak ada skrip yang perlu dicari
    atau perintah yang perlu diketik manual: satu kali tekan "Ya", selamanya selesai. */
+/* HP tidak perlu menebak apakah "Ya" sudah ditekan: status asisten ikut terbaca di /api/state,
+   jadi cukup dilihat berkala sampai asisten dilaporkan hidup. */
+function watchAssistant() {
+  const until = Date.now() + 120000;
+  const t = setInterval(async () => {
+    const s = await fetchState().catch(() => null);
+    if (s && s.assistant) {
+      clearInterval(t);
+      notice('Asisten terpasang — layar kunci bisa dibuka dari HP sekarang.', 'good', true);
+      doUnlock();
+      return;
+    }
+    if (Date.now() > until) {
+      clearInterval(t);
+      notice('Belum kelihatan terpasang. Tekan "Ya" di laptop, lalu tekan Buka kunci lagi.', 'bad', true);
+    }
+  }, 4000);
+}
+
 let assistantBusy = false;
 
 async function askAssistant() {
@@ -738,10 +757,10 @@ async function askAssistant() {
   notice('Kotak izin Windows sudah dibuka di laptop — tekan "Ya". Sekali saja, selamanya.', 'info', true);
   try {
     const { data } = await laptop('/api/power', {
-      method: 'POST', body: { action: 'assistant' }, timeout: 30000, retry: 0,
+      method: 'POST', body: { action: 'assistant' }, timeout: 12000, retry: 0,
     });
-    notice(data.said || 'Asisten terpasang.', data.ok ? 'good' : 'bad', true);
-    if (data.ok) setTimeout(() => { fetchState(); doUnlock(); }, 2500);
+    notice(data.said || 'Kotak izin Windows sudah muncul di laptop.', data.ok ? 'info' : 'bad', true);
+    if (data.ok) watchAssistant();
   } catch (err) {
     const e = normalizeError(err);
     if (e.status === 404) notice('Paanz di laptop belum bisa memasang asisten — perbarui aplikasinya.', 'bad', true);
